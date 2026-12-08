@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist/sdk/types",
+    "types": []
+  },
+  "include": ["src/sdk/index.ts", "src/shared/pageProtocol.ts"]
+}

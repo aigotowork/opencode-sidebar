@@ -1,0 +1,18 @@
+{
+  "extName": {
+    "message": "OpenCode Sidebar",
+    "description": "Chrome 应用商店和扩展程序管理页中的扩展名称。"
+  },
+  "extDescription": {
+    "message": "将浏览器连接到本机 OpenCode 的模型。",
+    "description": "扩展程序管理页中显示的简短介绍。"
+  },
+  "actionTitle": {
+    "message": "打开 OpenCode Sidebar",
+    "description": "工具栏图标的提示文字。"
+  },
+  "commandTogglePanel": {
+    "message": "打开或关闭 OpenCode Sidebar 面板",
+    "description": "打开面板的键盘快捷键说明。"
+  }
+}

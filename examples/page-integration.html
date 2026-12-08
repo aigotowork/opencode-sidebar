@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCode Sidebar — page integration</title>
+<style>body{font:16px system-ui;max-width:720px;margin:40px auto;padding:16px}label{display:block;margin:12px 0}input,textarea{box-sizing:border-box;width:100%;padding:8px}button{margin:8px 8px 8px 0}pre{white-space:pre-wrap}</style>
+<h1>OpenCode Sidebar integration</h1>
+<p>Serve this folder over HTTP. Copy the release's sdk/ folder beside examples/.</p>
+<button id="probe">Probe</button>
+<label>Exact project name or ID <input id="project" placeholder="my-project"></label>
+<button id="list">List project sessions</button>
+<label>Session ID (empty = current conversation) <input id="session"></label>
+<label>Message <textarea id="text" rows="5"></textarea></label>
+<label>Attachments <input id="files" type="file" multiple></label>
+<button id="append">Add to draft</button><button id="send">Send message</button>
+<pre id="result" role="status"></pre>
+<script type="module">
+import { OpenCodeSidebar } from "../sdk/opencode-sidebar.js"
+const client = new OpenCodeSidebar()
+const field = (id) => document.getElementById(id)
+async function run(action) {
+  try { field("result").textContent = JSON.stringify(await action(), null, 2) }
+  catch (error) { field("result").textContent = `${error.code || error.name}: ${error.message}` }
+}
+field("probe").onclick = () => run(() => client.probe())
+field("list").onclick = () => run(() => client.listSessions({ project: field("project").value }))
+for (const operation of ["append", "send"]) {
+  field(operation).onclick = () => run(() => client[operation]({ text: field("text").value, files: Array.from(field("files").files) }, {
+    sessionID: field("session").value || undefined,
+  }))
+}
+</script>
+</html>

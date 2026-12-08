@@ -1,0 +1,2505 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionMessageInfo } from "@opencode/client";
+import {
+  makeAgent,
+  makeCommand,
+  makeForm,
+  makeModel,
+  makeSession,
+} from "../helpers/factories";
+
+type Listener = (
+  message: unknown,
+  sender: unknown,
+  sendResponse: (response: unknown) => void,
+) => unknown;
+
+class FakeWebSocket {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  url: string;
+  readyState = 0;
+  listeners = new Map<string, Array<(event: unknown) => void>>();
+  sent: string[] = [];
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+    try {
+      const message = JSON.parse(data) as { type?: string; id?: string };
+      if (message.type === "ensure_agent" && message.id) {
+        queueMicrotask(() =>
+          this.message({
+            type: "ensure_agent_result",
+            id: message.id,
+            ok: true,
+            path: "/tmp/opencode-sidebar-agent.md",
+          }),
+        );
+      }
+    } catch {
+      // payload não-JSON: ignora
+    }
+  }
+
+  close(): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.emit("close", { code: 1000, reason: "" });
+  }
+
+  emit(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
+
+  open(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.emit("open", {});
+  }
+
+  message(payload: unknown): void {
+    this.emit("message", { data: JSON.stringify(payload) });
+  }
+
+  sentJson(): any[] {
+    return this.sent.map((item) => JSON.parse(item));
+  }
+}
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+let sseController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+function sseResponse(): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      sseController = controller;
+      controller.enqueue(new TextEncoder().encode('data: {"type":"server.connected","data":{}}\n\n'));
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+function pushEvent(type: string, data: Record<string, unknown>): void {
+  const frame = `event: ${type}\ndata: ${JSON.stringify({ id: `evt_${crypto.randomUUID()}`, created: Date.now(), type, data })}\n\n`;
+  sseController?.enqueue(new TextEncoder().encode(frame));
+}
+
+const apiCalls: Array<{ url: string; method: string; body: unknown }> = [];
+
+function installFetch(
+  options: {
+    sessions?: unknown[];
+    sessionPages?: Array<{ data: unknown[]; cursor: { next?: string | null } }>;
+    projects?: unknown[];
+    context?: SessionMessageInfo[];
+    formError?: boolean;
+    sseStatus?: number;
+    sseHang?: boolean;
+    failPrompt?: boolean;
+    agentStatus?: number;
+    agents?: unknown[];
+    models?: unknown[];
+    serverDefault?: unknown;
+    infoStatus?: number;
+  } = {},
+): void {
+  apiCalls.length = 0;
+  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const requestBody =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+    apiCalls.push({
+      url,
+      method,
+      body: requestBody,
+    });
+
+    const pathname = new URL(url).pathname;
+    if (pathname === "/health") return new Response("{}", { status: 404 });
+    if (pathname.startsWith("/auth/connect/"))
+      return jsonResponse({ token: "token-teste" });
+    if (pathname === "/api/info")
+      return jsonResponse({ version: "test" }, options.infoStatus ?? 200);
+    if (pathname === "/api/project")
+      return jsonResponse(options.projects ?? []);
+    if (pathname === "/api/model")
+      return jsonResponse({ data: options.models ?? [makeModel()] });
+    if (pathname === "/api/model/default")
+      return jsonResponse({
+        data: options.serverDefault ?? makeModel({ id: "model-1" }),
+      });
+    if (pathname === "/api/agent")
+      return options.agentStatus
+        ? jsonResponse({ message: "agente indisponível" }, options.agentStatus)
+        : jsonResponse({
+            data: options.agents ?? [makeAgent(), makeAgent({ id: "opencode-sidebar" })],
+          });
+    if (pathname === "/api/command")
+      return jsonResponse({ data: [makeCommand()] });
+    if (pathname === "/api/event") {
+      if (options.sseHang) return new Promise<Response>(() => undefined);
+      if (options.sseStatus)
+        return new Response("error", { status: options.sseStatus });
+      return sseResponse();
+    }
+    if (pathname === "/api/experimental/generate")
+      return jsonResponse({ data: { text: "ok" } });
+    if (pathname === "/api/session" && method === "GET") {
+      const cursor = new URL(url).searchParams.get("cursor");
+      const page = cursor ? Number(cursor.replace("page-", "")) : 0;
+      return jsonResponse(options.sessionPages?.[page] ?? { data: options.sessions ?? [makeSession()], cursor: {} });
+    }
+    if (pathname === "/api/session" && method === "POST") {
+      return jsonResponse({
+        data: makeSession({
+          id: "ses_nova",
+          title: "Nova",
+          agent:
+            typeof requestBody?.agent === "string"
+              ? requestBody.agent
+              : undefined,
+          ...(requestBody?.location ? { location: requestBody.location as { directory: string } } : {}),
+        }),
+      });
+    }
+    if (pathname.endsWith("/context")) return jsonResponse({ data: options.context ?? [] });
+    if (pathname.endsWith("/message")) {
+      return jsonResponse({
+        data: [
+          { type: "idle" },
+          {
+            type: "assistant",
+            time: { created: 2 },
+            tokens: { input: 1000, output: 100, cache: { read: 200 } },
+            cost: 0,
+          },
+        ],
+      });
+    }
+    if (
+      pathname.endsWith("/prompt") ||
+      pathname.endsWith("/command") ||
+      pathname.endsWith("/interrupt")
+    ) {
+      if (options.failPrompt && pathname.endsWith("/prompt")) {
+        throw new TypeError("Failed to fetch");
+      }
+      return pathname.endsWith("/command") ? new Response(null, { status: 204 }) : jsonResponse({ data: { id: "msg_reply" } });
+    }
+    if (pathname.endsWith("/model") || pathname.endsWith("/agent"))
+      return new Response(null, { status: 204 });
+    if (options.formError && pathname.endsWith("/form"))
+      return jsonResponse({ message: "falha ao listar forms" }, 500);
+    if (pathname.endsWith("/reply") || method === "DELETE") return new Response(null, { status: 204 });
+    if (pathname.endsWith("/form")) return jsonResponse({ data: [] });
+    if (pathname.startsWith("/api/session/")) return jsonResponse({ data: makeSession({ id: pathname.split("/")[3] }) });
+    return jsonResponse({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+}
+
+function flush(times = 12): Promise<void> {
+  let chain = Promise.resolve();
+  for (let index = 0; index < times; index += 1) {
+    chain = chain.then(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+  return chain;
+}
+
+/**
+ * Depois de fechar/errar o stream, o laço do SSE agenda um retry em 2 s. Deixar
+ * esse retry acontecer dentro do teste evita que ele consuma o fetch mock do
+ * teste seguinte e desvie os eventos para um módulo antigo.
+ */
+async function settleSseRetry(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 2_100));
+}
+
+async function loadWorker(): Promise<void> {
+  vi.resetModules();
+  await import("../../src/background/service-worker");
+  await flush();
+}
+
+function workerListener(): Listener {
+  const listeners = chrome.runtime.onMessage.listeners as unknown as Listener[];
+  return listeners[listeners.length - 1];
+}
+
+function callWorker(message: unknown, sender: unknown = {}): Promise<any> {
+  return new Promise((resolve) => {
+    workerListener()(message, sender, resolve);
+  });
+}
+
+async function pairWorker(): Promise<any> {
+  return callWorker({
+    type: "pair",
+    link: "http://127.0.0.1:49374/auth/connect/abc123",
+  });
+}
+
+beforeEach(() => {
+  FakeWebSocket.instances = [];
+  sseController = null;
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  installFetch();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("service-worker: integração pública de páginas", () => {
+  it("conecta probe, listagem aprovada, envio e proteção de UiRequest", async () => {
+    installFetch({ projects: [{ id: "project_feedback", name: "feedback", canonical: "/work/feedback", sandboxes: [], time: { created: 1, updated: 1 } }],
+      sessions: [makeSession({ projectID: "project_feedback", title: "Feedback" }), makeSession({ id: "other", projectID: "project_other", title: "Other" })] });
+    await loadWorker();
+    await pairWorker();
+    const sender = { id: chrome.runtime.id, url: "https://feedback.example/page", origin: "https://feedback.example", documentId: "document", frameId: 0, tab: { id: 10, windowId: 1 } };
+    const pageRequest = (operation: string, fields = {}) => ({ type: "opencode:page-request", request: { channel: "opencode-sidebar", version: 1, id: crypto.randomUUID(), operation, ...fields } });
+    expect(await callWorker(pageRequest("probe"), sender)).toMatchObject({ ok: true, result: { available: true } });
+    const approve = async () => {
+      await vi.waitFor(async () => expect(Object.keys(await chrome.storage.session.get(null)).some((key) => key.startsWith("permission.request."))).toBe(true));
+      const records = await chrome.storage.session.get(null);
+      const key = Object.keys(records).find((key) => key.startsWith("permission.request."))!;
+      chrome.runtime.onMessage.emit({ type: "permission:respond", requestId: key.slice("permission.request.".length), decision: { allowed: true, scope: "once" } }, {}, () => {});
+    };
+    const list = callWorker(pageRequest("sessions.list", { project: "feedback" }), sender);
+    await approve();
+    expect(await list).toMatchObject({ ok: true, result: [{ id: "ses_test", name: "Feedback" }] });
+    const send = callWorker(pageRequest("message.send", { sessionID: "ses_test", content: { text: "From page" } }), sender);
+    await approve();
+    expect(await send).toMatchObject({ ok: true, result: { sessionID: "ses_test", status: "sent" } });
+    expect(apiCalls.some((call) => call.url.endsWith("/prompt") && (call.body as any).delivery === "steer")).toBe(true);
+    const respond = vi.fn();
+    expect(workerListener()({ type: "state:get" }, sender, respond)).toBeUndefined();
+    expect(respond).not.toHaveBeenCalled();
+    expect(await callWorker({ type: "state:get" }, { id: chrome.runtime.id, url: chrome.runtime.getURL("sidepanel.html"), tab: { id: 99 } })).toMatchObject({ ok: true });
+    const port = chrome.runtime.connect({ name: "opencode-sidebar-ui" });
+    Object.assign(port, { sender });
+    chrome.runtime.onConnect.emit(port);
+    expect(port.disconnected).toBe(true);
+    chrome.tabs.onRemoved.emit(10);
+    await flush();
+  });
+});
+
+describe("service-worker: inicialização", () => {
+  it("configura keepalive, offscreen, side panel e badge sem configuração", async () => {
+    await loadWorker();
+    expect(chrome.alarms.create).toHaveBeenCalledWith("keepalive", {
+      periodInMinutes: 0.5,
+    });
+    expect(chrome.sidePanel.setPanelBehavior).toHaveBeenCalledWith({
+      openPanelOnActionClick: true,
+    });
+    expect(chrome.offscreen.createDocument).toHaveBeenCalled();
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: "!" });
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(0);
+  });
+
+  it("carrega a configuração salva e busca modelos, agentes e comandos", async () => {
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374",
+        token: "tok",
+        permissionMode: "ask",
+      },
+    });
+    await loadWorker();
+    const response = await callWorker({ type: "state:get" });
+    expect(response.ok).toBe(true);
+    expect(response.snapshot.models).toHaveLength(1);
+    expect(response.snapshot.agents[0].id).toBe("build");
+    expect(response.snapshot.commands[0].name).toBe("review");
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: "" });
+  });
+
+  it("publica snapshot ao conectar um port e remove ao desconectar", async () => {
+    await loadWorker();
+    const port = chrome.runtime.connect({ name: "opencode-sidebar-ui" });
+    expect(port.sent.some((message: any) => message?.type === "snapshot")).toBe(
+      true,
+    );
+    expect(port.sent).toHaveLength(2);
+    expect(port.sent[1]).toMatchObject({
+      type: "permission:sync",
+      requests: [],
+    });
+    port.disconnect();
+    expect(port.disconnected).toBe(true);
+  });
+});
+
+describe("service-worker: pairing", () => {
+  it("pareia, salva a configuração e cria a primeira sessão", async () => {
+    await loadWorker();
+    const response = await pairWorker();
+    expect(response.ok).toBe(true);
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({
+      baseUrl: "http://127.0.0.1:49374",
+      token: "token-teste",
+      permissionMode: "allow",
+    });
+    expect(apiCalls.some((call) => call.url.includes("/api/model"))).toBe(true);
+    expect(response.snapshot.activeSessionID).toBe("ses_test");
+  });
+
+  it("devolve error de pairing sem derrubar o worker", async () => {
+    await loadWorker();
+    const response = await callWorker({ type: "pair", link: "não é url" });
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatch(/Invalid link/);
+  });
+
+  it("desconecta e limpa o estado", async () => {
+    await loadWorker();
+    await pairWorker();
+    const response = await callWorker({ type: "unpair" });
+    expect(response.ok).toBe(true);
+    expect(response.snapshot.config).toBeNull();
+    expect(response.snapshot.models).toEqual([]);
+  });
+
+  it("atualiza configurações e recria o cliente quando o servidor muda", async () => {
+    await loadWorker();
+    await pairWorker();
+    const response = await callWorker({
+      type: "settings:update",
+      patch: { baseUrl: "http://127.0.0.1:9999", permissionMode: "allow" },
+    });
+    expect(response.ok).toBe(true);
+    expect(response.snapshot.config.baseUrl).toBe("http://127.0.0.1:9999");
+  });
+});
+
+describe("service-worker: conexão e reconexão", () => {
+  const savedConfig = {
+    baseUrl: "http://127.0.0.1:49374",
+    token: "tok",
+    permissionMode: "ask",
+  };
+
+  it("não marca online antes do stream de eventos abrir", async () => {
+    await chrome.storage.local.set({ "opencode.config": savedConfig });
+    installFetch({ sseHang: true });
+    await loadWorker();
+
+    const response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.connection).toMatchObject({
+      phase: "connecting",
+      failure: null,
+    });
+  });
+
+  it("classifica 401 no stream como token inválido", async () => {
+    await chrome.storage.local.set({ "opencode.config": savedConfig });
+    installFetch({ sseStatus: 401 });
+    await loadWorker();
+
+    const response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.connection).toMatchObject({
+      phase: "offline",
+      failure: "unauthorized",
+      attempts: 1,
+    });
+  });
+
+  it("mantém a causa quando o servidor responde com error", async () => {
+    await chrome.storage.local.set({ "opencode.config": savedConfig });
+    installFetch({ sseStatus: 500 });
+    await loadWorker();
+
+    const response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.connection).toMatchObject({
+      phase: "offline",
+      failure: "server_error",
+    });
+
+    // Prende o retry de 2 s para ele não consumir o fetch do próximo teste.
+    installFetch({ sseHang: true });
+    await settleSseRetry();
+  });
+
+  it("reconecta o backend recriando o cliente e reloading as listas", async () => {
+    await loadWorker();
+    await pairWorker();
+    const modelsBefore = apiCalls.filter((call) =>
+      call.url.includes("/api/model"),
+    ).length;
+
+    const response = await callWorker({ type: "connection:reconnect" });
+
+    expect(response.ok).toBe(true);
+    await flush();
+    const state = await callWorker({ type: "state:get" });
+    expect(state.snapshot.connection.phase).toBe("online");
+    expect(
+      apiCalls.filter((call) => call.url.includes("/api/model")).length,
+    ).toBeGreaterThan(modelsBefore);
+  });
+
+  it("devolve error no envio quando a conexão cai e remove a mensagem otimista", async () => {
+    await loadWorker();
+    await pairWorker();
+    installFetch({ failPrompt: true });
+
+    const response = await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "oi" } });
+
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatch(/Could not reach OpenCode/);
+
+    const state = await callWorker({ type: "state:get" });
+    expect(state.snapshot.messages.some((item: any) => item.text === "oi")).toBe(
+      false,
+    );
+    expect(state.snapshot.connection).toMatchObject({
+      phase: "offline",
+      failure: "unreachable",
+    });
+  });
+
+  it("encerra execução órfã quando a conexão cai", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "oi" } });
+    expect((await callWorker({ type: "state:get" })).snapshot.busy).toBe(true);
+
+    installFetch({ sseStatus: 500 });
+    sseController?.error(new Error("caiu"));
+    await flush();
+    expect((await callWorker({ type: "state:get" })).snapshot.connection.phase).toBe(
+      "offline",
+    );
+
+    const now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockReturnValue(now + 6_000);
+    chrome.alarms.onAlarm.emit({ name: "keepalive" });
+    await flush();
+    spy.mockRestore();
+
+    const state = await callWorker({ type: "state:get" });
+    expect(state.snapshot.busy).toBe(false);
+    expect(state.snapshot.messages.at(-1)).toMatchObject({
+      error: expect.stringContaining("dropped during the run"),
+    });
+
+    // Prende o retry pendente do SSE para ele não vazar para o próximo teste.
+    installFetch({ sseHang: true });
+    await settleSseRetry();
+  });
+
+  it("verifica a saúde do servidor periodicamente", async () => {
+    await loadWorker();
+    await pairWorker();
+    installFetch({ infoStatus: 500, sseHang: true });
+    const agentCallsBefore = apiCalls.filter((call) =>
+      call.url.includes("/api/info"),
+    ).length;
+
+    chrome.alarms.onAlarm.emit({ name: "keepalive" });
+    chrome.alarms.onAlarm.emit({ name: "keepalive" });
+    await flush();
+
+    expect(
+      apiCalls.filter((call) => call.url.includes("/api/info")).length,
+    ).toBeGreaterThan(agentCallsBefore);
+  });
+
+  it("não deixa mensagens de passos anteriores em streaming", async () => {
+    await loadWorker();
+    await pairWorker();
+
+    pushEvent("session.execution.started", { sessionID: "ses_test" });
+    pushEvent("session.text.delta", {
+      sessionID: "ses_test",
+      assistantMessageID: "a1",
+      delta: "primeiro passo",
+    });
+    await flush();
+    let state = await callWorker({ type: "state:get" });
+    expect(
+      state.snapshot.messages.find((item: any) => item.id === "a1").streaming,
+    ).toBe(true);
+
+    pushEvent("session.step.ended", {
+      sessionID: "ses_test",
+      assistantMessageID: "a1",
+      finish: "tool-calls",
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    });
+    await flush();
+    state = await callWorker({ type: "state:get" });
+    expect(
+      state.snapshot.messages.find((item: any) => item.id === "a1").streaming,
+    ).toBe(false);
+
+    pushEvent("session.text.delta", {
+      sessionID: "ses_test",
+      assistantMessageID: "a2",
+      delta: "segundo passo",
+    });
+    await flush();
+    state = await callWorker({ type: "state:get" });
+    expect(
+      state.snapshot.messages.find((item: any) => item.id === "a1").streaming,
+    ).toBe(false);
+    expect(
+      state.snapshot.messages.find((item: any) => item.id === "a2").streaming,
+    ).toBe(true);
+
+    pushEvent("session.text.ended", {
+      sessionID: "ses_test",
+      assistantMessageID: "a2",
+      text: "segundo passo",
+    });
+    await flush();
+    state = await callWorker({ type: "state:get" });
+    expect(
+      state.snapshot.messages.find((item: any) => item.id === "a2").streaming,
+    ).toBe(false);
+  });
+
+  it("pede ao plugin o agente do navegador ao conectar", async () => {
+    await loadWorker();
+    await pairWorker();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({
+      type: "ready",
+      v: 1,
+      workspace: "/home/teste/.opencode-sidebar",
+    });
+    await flush();
+
+    expect(
+      socket.sentJson().some((message: any) => message.type === "ensure_agent"),
+    ).toBe(true);
+  });
+
+  it("expõe o contexto da última mensagem no snapshot", async () => {
+    await loadWorker();
+    await pairWorker();
+    await flush();
+
+    const state = await callWorker({ type: "state:get" });
+    expect(state.snapshot.contextUsage).toMatchObject({
+      input: 1000,
+      cacheRead: 200,
+    });
+  })
+
+  it("cria novas sessões com o agente do navegador por padrão", async () => {
+    installFetch({
+      agents: [
+        makeAgent({ id: "build" }),
+        makeAgent({ id: "opencode-sidebar" }),
+      ],
+    });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { browserAgentDefault: false, defaultAgent: "build" },
+    });
+
+    const response = await callWorker({ type: "session:new" });
+    expect(response.ok).toBe(true);
+    const created = apiCalls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/session"),
+    );
+    expect(created?.body).toMatchObject({ agent: "opencode-sidebar" });
+    expect(
+      response.snapshot.sessions.find((item: any) => item.id === "ses_nova")
+        ?.agent,
+    ).toBe("opencode-sidebar");
+  });
+
+  it("usa o agente padrão do projeto quando o agente do navegador não está disponível", async () => {
+    installFetch({ agents: [makeAgent({ id: "build" })] });
+    await loadWorker();
+    await pairWorker();
+
+    const response = await callWorker({ type: "session:new" });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(apiCalls.find((call) => call.method === "POST" && call.url.endsWith("/api/session"))?.body).not.toHaveProperty("agent");
+  });
+
+  it("volta a offline quando o stream termina", async () => {    await loadWorker();
+    await pairWorker();
+
+    sseController?.close();
+    await flush();
+
+    const state = await callWorker({ type: "state:get" });
+    expect(state.snapshot.connection).toMatchObject({
+      phase: "offline",
+      failure: "stream_closed",
+      attempts: 1,
+    });
+
+    await settleSseRetry();
+  });
+
+  it("reconectar sem configuração devolve instrução", async () => {
+    await loadWorker();
+
+    const response = await callWorker({ type: "connection:reconnect" });
+
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatch(/pairing/);
+  });
+
+  it("reinicia o stream preso em connecting", async () => {
+    await chrome.storage.local.set({ "opencode.config": savedConfig });
+    installFetch({ sseHang: true });
+    await loadWorker();
+    const before = apiCalls.filter((call) =>
+      call.url.includes("/api/event"),
+    ).length;
+
+    const spy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 25_000);
+    chrome.alarms.onAlarm.emit({ name: "keepalive" });
+    await flush();
+    spy.mockRestore();
+
+    expect(
+      apiCalls.filter((call) => call.url.includes("/api/event")).length,
+    ).toBeGreaterThan(before);
+  });
+
+  it("espera entre tentativas do stream de eventos", async () => {
+    vi.useFakeTimers();
+    await chrome.storage.local.set({ "opencode.config": savedConfig });
+    installFetch({ sseStatus: 500 });
+    vi.resetModules();
+    void import("../../src/background/service-worker");
+
+    const attempts = () =>
+      apiCalls.filter((call) => call.url.includes("/api/event")).length;
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(attempts()).toBe(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(attempts()).toBe(2);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(attempts()).toBe(3);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(attempts()).toBe(4);
+  });
+});
+
+describe("service-worker: sessões e conversa", () => {
+  it("encaminha o catálogo de projetos nativo ao painel", async () => {
+    const projects = [{ id: "project-other", canonical: "/projects/other", sandboxes: [], time: { created: 1, updated: 2 } }];
+    installFetch({ projects });
+    await loadWorker();
+    await pairWorker();
+
+    const response = await callWorker({ type: "projects:list" });
+
+    expect(response).toEqual({ ok: true, projects });
+    expect(apiCalls.some((call) => new URL(call.url).pathname === "/api/project")).toBe(true);
+  });
+
+  it("lista agentes da pasta escolhida sem trocar a configuração", async () => {
+    const agents = [makeAgent({ id: "plan" }), makeAgent({ id: "hidden", hidden: true }), makeAgent({ id: "child", mode: "subagent" })];
+    installFetch({ agents });
+    await loadWorker();
+    await pairWorker();
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "agents:list", directory: "/projects/other" });
+
+    expect(response).toEqual({ ok: true, agents: [agents[0]] });
+    const request = apiCalls.find((call) => new URL(call.url).pathname === "/api/agent");
+    expect(new URL(request!.url).searchParams.get("location[directory]")).toBe("/projects/other");
+    expect((await callWorker({ type: "state:get" })).snapshot.config.directory).toBeUndefined();
+  });
+
+  it("hidrata anexos, ferramentas e uso do contexto nativo ao selecionar a sessão", async () => {
+    const context: SessionMessageInfo[] = [
+      {
+        type: "user",
+        id: "msg_user",
+        time: { created: 10 },
+        text: "Inspecione a captura",
+        files: [{ name: "capture.png", mime: "image/png", data: "aGVsbG8=", source: { type: "inline" } }],
+      },
+      {
+        type: "assistant",
+        id: "msg_assistant",
+        time: { created: 20, completed: 40 },
+        agent: "build",
+        model: { providerID: "provider-1", id: "model-1" },
+        tokens: { input: 10, output: 4, reasoning: 1, cache: { read: 2, write: 3 } },
+        cost: 0.5,
+        content: [
+          { type: "text", text: "Captura inspecionada" },
+          {
+            type: "tool",
+            id: "tool_capture",
+            name: "browser_computer",
+            time: { created: 21, ran: 22, completed: 23 },
+            state: {
+              status: "completed",
+              input: { action: "screenshot" },
+              metadata: { title: "Captura" },
+              content: [{ type: "text", text: "Captura pronta" }],
+            },
+          },
+        ],
+      },
+    ];
+    installFetch({ sessions: [makeSession(), makeSession({ id: "ses_context" })], context });
+    await loadWorker();
+    await pairWorker();
+
+    const selected = await callWorker({ type: "session:select", id: "ses_context" });
+    expect(selected.ok, selected.error).toBe(true);
+    await flush();
+
+    const { snapshot } = await callWorker({ type: "state:get" });
+    expect(snapshot.activeSessionID).toBe("ses_context");
+    expect(snapshot.messages).toHaveLength(2);
+    expect(snapshot.messages[0]).toMatchObject({
+      kind: "user", id: "msg_user", text: "Inspecione a captura", time: 10,
+      attachments: [{ name: "capture.png", image: "data:image/png;base64,aGVsbG8=" }],
+    });
+    expect(snapshot.messages[1]).toMatchObject({
+      kind: "assistant", id: "msg_assistant", text: "Captura inspecionada", streaming: false,
+      tools: [{
+        id: "tool_capture", name: "browser_computer", status: "ok",
+        input: { action: "screenshot" }, output: "Captura pronta",
+        metadata: { title: "Captura" }, startedAt: 22, finishedAt: 23,
+      }],
+      usage: { input: 10, output: 4, reasoning: 1, cacheRead: 2, cacheWrite: 3, cost: 0.5 },
+    });
+    expect(apiCalls.some((call) => new URL(call.url).pathname === "/api/session/ses_context/context")).toBe(true);
+  });
+
+  it("busca catálogos da pasta da sessão sem sobrescrever o modelo padrão salvo", async () => {
+    const preferred = { providerID: "provider-1", id: "model-preferred" };
+    const sessions = [
+      makeSession({ location: { directory: "/projects/browser" } }),
+      makeSession({ id: "ses_other", location: { directory: "/projects/other" } }),
+    ];
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374", token: "tok", permissionMode: "ask",
+        directory: "/projects/browser", defaultModel: preferred,
+      },
+    });
+    installFetch({ sessions, models: [makeModel(preferred)] });
+    await loadWorker();
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+    installFetch({ sessions, models: [makeModel({ id: "model-other" })] });
+
+    const selected = await callWorker({ type: "session:select", id: "ses_other" });
+    expect(selected.ok, selected.error).toBe(true);
+    await flush();
+
+    for (const pathname of ["/api/model", "/api/command"]) {
+      const requests = apiCalls.filter((call) => new URL(call.url).pathname === pathname);
+      expect(requests).toHaveLength(1);
+      expect(new URL(requests[0].url).searchParams.get("location[directory]")).toBe("/projects/other");
+    }
+    const { snapshot } = await callWorker({ type: "state:get" });
+    expect(snapshot.models[0].id).toBe("model-other");
+    expect(snapshot.config.defaultModel).toEqual(preferred);
+    expect((await chrome.storage.local.get("opencode.config"))["opencode.config"].defaultModel).toEqual(preferred);
+  });
+
+  it("troca o agente pela rota nativa da sessão", async () => {
+    await loadWorker();
+    await pairWorker();
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "session:agent", id: "ses_test", agent: "plan" });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(apiCalls).toContainEqual({ url: "http://127.0.0.1:49374/api/session/ses_test/agent", method: "POST", body: { agent: "plan" } });
+    expect(response.snapshot.sessions.find((session: any) => session.id === "ses_test").agent).toBe("plan");
+  });
+
+  it("preserva null explícito para pasta e agente padrão do servidor", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "settings:update", patch: { directory: "/projects/browser" } });
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "session:new", input: { location: null, agent: null } });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(apiCalls.find((call) => call.method === "POST" && new URL(call.url).pathname === "/api/session")?.body).toMatchObject({ location: null, agent: null });
+  });
+
+  it("cria sessão com modelo, agente e pasta escolhidos pelo painel", async () => {
+    await loadWorker();
+    await pairWorker();
+    const response = await callWorker({
+      type: "session:new",
+      input: {
+        model: { id: "model-1", providerID: "provider-1" },
+        agent: "plan",
+        location: { directory: "/projects/other" },
+      },
+    });
+    expect(response.ok).toBe(true);
+    const created = apiCalls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/session"),
+    );
+    expect(created?.body).toMatchObject({
+      model: { id: "model-1", providerID: "provider-1" },
+      agent: "plan",
+      location: { directory: "/projects/other" },
+    });
+  });
+
+  it("envia prompt e marca a sessão como ocupada", async () => {
+    await loadWorker();
+    const paired = await pairWorker();
+    expect(paired.ok, paired.error).toBe(true);
+    const files = [{ name: "capture.png", uri: "data:image/png;base64,AA==" }];
+    const response = await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "", files } });
+    expect(response.ok, response.error).toBe(true);
+    expect(response.snapshot.busy).toBe(true);
+    expect(response.snapshot.messages[0]).toMatchObject({
+      kind: "user",
+      text: "",
+      attachments: [{ name: "capture.png", image: files[0].uri }],
+    });
+    expect(apiCalls.find((call) => call.url.includes("/prompt"))?.body).toEqual({ id: "msg_test", text: "", files });
+  });
+
+  it("executa comando com barra", async () => {
+    await loadWorker();
+    const paired = await pairWorker();
+    expect(paired.ok, paired.error).toBe(true);
+    const response = await callWorker({
+      type: "command",
+      input: { sessionID: "ses_test", name: "review", text: "tudo" },
+    });
+    expect(response.ok, response.error).toBe(true);
+    expect(response.snapshot.messages[0]).toMatchObject({
+      text: "/review tudo",
+    });
+    expect(apiCalls.some((call) => call.url.includes("/command"))).toBe(true);
+  });
+
+  it("troca o modelo da sessão ativa", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "session:model",
+      model: { id: "model-2", providerID: "provider-1" },
+    });
+    expect(apiCalls.some((call) => call.url.endsWith("/model"))).toBe(true);
+    expect(
+      apiCalls.some((call) => new URL(call.url).pathname.endsWith("/session/ses_test/agent")),
+    ).toBe(false);
+  });
+
+  it("hidrata a conversa ao selecionar uma sessão", async () => {
+    await loadWorker();
+    await pairWorker();
+    const response = await callWorker({
+      type: "session:select",
+      id: "ses_test",
+    });
+    expect(response.ok).toBe(true);
+    expect(apiCalls.some((call) => call.url.includes("/context"))).toBe(true);
+  });
+
+  it("exclui a sessão ativa", async () => {
+    await loadWorker();
+    await pairWorker();
+    const response = await callWorker({
+      type: "session:delete",
+      id: "ses_test",
+    });
+    expect(response.ok).toBe(true);
+    expect(apiCalls.some((call) => call.method === "DELETE")).toBe(true);
+  });
+
+  it("interrompe a execução e limpa o estado ocupado", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "olá" } });
+    const response = await callWorker({ type: "interrupt" });
+    expect(response.ok).toBe(true);
+    expect(response.snapshot.busy).toBe(false);
+    expect(apiCalls.some((call) => call.url.includes("/interrupt"))).toBe(true);
+  });
+
+  it("anexa a aba ativa ao grupo da sessão", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { permissionMode: "allow" },
+    });
+    chrome.__state.addTab({
+      id: 77,
+      url: "https://exemplo.com/",
+      active: true,
+    });
+    const response = await callWorker({ type: "tabs:attach-current" });
+    expect(response.ok).toBe(true);
+    expect(chrome.tabs.group).toHaveBeenCalled();
+    const context = await callWorker({
+      type: "tabs:list",
+      sessionID: "ses_test",
+    });
+    expect(context.tabs).toContainEqual({
+      id: 77,
+      title: "Example",
+      url: "https://exemplo.com/",
+      active: true,
+    });
+    const detached = await callWorker({
+      type: "tabs:detach",
+      sessionID: "ses_test",
+      tabID: 77,
+    });
+    expect(detached.ok).toBe(true);
+    expect(detached.tabs.some((tab: { id: number }) => tab.id === 77)).toBe(
+      false,
+    );
+    await expect(chrome.tabs.get(77)).resolves.toMatchObject({ id: 77 });
+  });
+
+  it("entrega o pedido de permissão pendente ao painel ao conectar", async () => {
+    await loadWorker();
+    await pairWorker();
+    // O padrão atual é `allow`; este teste cobre o modo `ask` sem painel.
+    await callWorker({
+      type: "settings:update",
+      patch: { permissionMode: "ask" },
+    });
+    chrome.__state.addTab({
+      id: 78,
+      url: "https://exemplo.com/",
+      active: true,
+    });
+
+    const attach = callWorker({ type: "tabs:attach-current" });
+    await flush(2);
+
+    expect(chrome.notifications.create).toHaveBeenCalledTimes(1);
+    const [notificationId] = chrome.notifications.create.mock.calls[0] as [
+      string,
+    ];
+    expect(notificationId).toMatch(/^oc-permission-/);
+    const requestId = notificationId.slice("oc-permission-".length);
+
+    const port = chrome.runtime.connect({ name: "opencode-sidebar-ui" });
+    const sent = port.sent as any[];
+    expect(sent[0]).toMatchObject({ type: "snapshot" });
+    expect(sent[1]).toMatchObject({
+      type: "permission:sync",
+      requests: [
+        {
+          id: requestId,
+          tool: "tabs_attach",
+          host: "exemplo.com",
+        },
+      ],
+    });
+
+    await chrome.runtime.sendMessage({
+      type: "permission:respond",
+      requestId,
+      decision: { allowed: false },
+    });
+    await expect(attach).resolves.toMatchObject({ ok: true });
+    port.disconnect();
+  });
+
+  it("responde a comandos desconhecidos com error", async () => {
+    await loadWorker();
+    const response = await callWorker({ type: "nada:disso" });
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatch(/Unknown command/);
+  });
+
+  it("carrega os forms pendentes ao selecionar a sessão", async () => {
+    await loadWorker();
+    await pairWorker();
+    expect(
+      apiCalls.some(
+        (call) => call.method === "GET" && call.url.includes("/ses_test/form"),
+      ),
+    ).toBe(true);
+  });
+
+  it("ignora falha ao carregar os forms pendentes", async () => {
+    installFetch({ formError: true });
+    await loadWorker();
+    const response = await pairWorker();
+    expect(response.ok, response.error).toBe(true);
+    expect(response.snapshot.forms).toEqual([]);
+  });
+
+  it("responde e cancela um formulário pendente", async () => {
+    await loadWorker();
+    await pairWorker();
+
+    const respond = await callWorker({
+      type: "form:respond",
+      sessionID: "ses_test",
+      formID: "frm_1",
+      answer: { q0: "Yes" },
+    });
+    expect(respond.ok, respond.error).toBe(true);
+    const reply = apiCalls.find((call) =>
+      call.url.includes("/form/frm_1/reply"),
+    );
+    expect(reply?.method).toBe("POST");
+    expect(reply?.body).toEqual({ answer: { q0: "Yes" } });
+
+    const cancel = await callWorker({
+      type: "form:cancel",
+      sessionID: "ses_test",
+      formID: "frm_1",
+      message: "depois",
+    });
+    expect(cancel.ok, cancel.error).toBe(true);
+    const removed = apiCalls.find(
+      (call) => call.method === "DELETE" && call.url.includes("/form/frm_1"),
+    );
+    expect(removed?.url).toContain("message=depois");
+  });
+
+  it("recusa forms sem configuração do OpenCode", async () => {
+    await loadWorker();
+    const response = await callWorker({
+      type: "form:respond",
+      sessionID: "ses_test",
+      formID: "frm_1",
+      answer: {},
+    });
+    expect(response.ok).toBe(false);
+    expect(response.error).toMatch(/not configured/i);
+  });
+});
+
+describe("service-worker: pasta das conversas", () => {
+  it("carrega todas as páginas do histórico entre projetos e mantém a ordem global", async () => {
+    const newer = makeSession({ id: "ses_other", projectID: "project-other", location: { directory: "/projects/other" }, time: { created: 1, updated: 9 } });
+    const older = makeSession({ id: "ses_browser", location: { directory: "/projects/browser" }, time: { created: 1, updated: 2 } });
+    installFetch({ sessionPages: [
+      { data: [older], cursor: { next: "page-1" } },
+      { data: [newer, older], cursor: { next: null } },
+    ] });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "settings:update", patch: { directory: "/projects/browser" } });
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "sessions:list" });
+
+    expect(response.snapshot.sessions.map((session: any) => session.id)).toEqual(["ses_other", "ses_browser"]);
+    const pages = apiCalls.filter((call) => new URL(call.url).pathname === "/api/session").map((call) => new URL(call.url).searchParams);
+    expect(pages.map((params) => params.get("cursor"))).toEqual([null, "page-1"]);
+    expect(pages.every((params) => params.get("limit") === "100" && !params.has("directory") && !params.has("project"))).toBe(true);
+  });
+
+  it("adota a pasta anunciada pelo plugin e passa a usá-la nas chamadas", async () => {
+    await loadWorker();
+    await pairWorker();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    await flush();
+    apiCalls.length = 0;
+
+    socket.message({
+      type: "ready",
+      v: 1,
+      home: "/home/teste",
+      workspace: "/home/teste/.opencode-sidebar",
+    });
+    await flush(20);
+
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({
+      directory: "/home/teste/.opencode-sidebar",
+    });
+    expect(
+      apiCalls.some((call) =>
+        new URL(call.url).searchParams.get("location[directory]") === "/home/teste/.opencode-sidebar",
+      ),
+    ).toBe(true);
+  });
+
+  it("não sobrescreve a pasta escolhida pelo usuário", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { directory: "/tmp/minha-pasta" },
+    });
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    await flush();
+
+    socket.message({
+      type: "ready",
+      v: 1,
+      workspace: "/home/teste/.opencode-sidebar",
+    });
+    await flush(20);
+
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({
+      directory: "/tmp/minha-pasta",
+    });
+  });
+
+  it("lista sessões de todos os projetos mesmo com pasta configurada", async () => {
+    installFetch({
+      sessions: [
+        makeSession({ id: "ses_dentro", location: { directory: "/tmp/ws" } }),
+        makeSession({
+          id: "ses_fora",
+          location: { directory: "/home/marcos" },
+        }),
+      ],
+    });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { directory: "/tmp/ws" },
+    });
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "sessions:list" });
+
+    expect(
+      response.snapshot.sessions.map((session: { id: string }) => session.id),
+    ).toEqual(["ses_dentro", "ses_fora"]);
+    expect(
+      apiCalls.some((call) =>
+        new URL(call.url).pathname === "/api/session" && !new URL(call.url).searchParams.has("directory"),
+      ),
+    ).toBe(true);
+  });
+
+  it("sessão sem location continua visível quando há pasta configurada", async () => {
+    installFetch({
+      sessions: [makeSession({ id: "ses_sem_location", location: undefined })],
+    });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { directory: "/tmp/ws" },
+    });
+
+    const response = await callWorker({ type: "sessions:list" });
+
+    expect(
+      response.snapshot.sessions.map((session: { id: string }) => session.id),
+    ).toEqual(["ses_sem_location"]);
+  });
+
+  it("espera a configuração carregar antes de conectar o relay no boot", async () => {
+    installFetch({
+      sessions: [
+        makeSession({ id: "ses_dentro", location: { directory: "/tmp/ws" } }),
+        makeSession({
+          id: "ses_fora",
+          location: { directory: "/home/marcos" },
+        }),
+      ],
+    });
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374",
+        token: "tok",
+        permissionMode: "ask",
+      },
+    });
+    let releaseConfig!: () => void;
+    const configGate = new Promise<void>((resolve) => {
+      releaseConfig = resolve;
+    });
+    const originalGet = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, "get").mockImplementation(
+      async (keys?: Parameters<typeof originalGet>[0]) => {
+        if (keys === "opencode.config") await configGate;
+        return originalGet(keys);
+      },
+    );
+
+    await loadWorker();
+    chrome.runtime.onStartup.emit();
+    await flush();
+    // O `ready` chegaria com `config` nulo e o workspace seria descartado.
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    releaseConfig();
+    await flush(20);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ type: "ready", v: 1, workspace: "/tmp/ws" });
+    await flush(20);
+
+    const response = await callWorker({ type: "sessions:list" });
+
+    expect(
+      response.snapshot.sessions.map((session: { id: string }) => session.id),
+    ).toEqual(["ses_dentro", "ses_fora"]);
+    expect(
+      apiCalls.some((call) =>
+        new URL(call.url).searchParams.get("location[directory]") === "/tmp/ws",
+      ),
+    ).toBe(true);
+  });
+
+  it("guarda a pasta anunciada quando a extensão ainda não está pareada", async () => {
+    await loadWorker();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    await flush();
+    socket.message({ type: "ready", v: 1, workspace: "/tmp/ws" });
+    await flush();
+
+    await pairWorker();
+
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({ directory: "/tmp/ws" });
+  });
+
+  it("conecta o relay mesmo quando a configuração falha ao carregar", async () => {
+    const originalGet = chrome.storage.local.get.bind(chrome.storage.local);
+    vi.spyOn(chrome.storage.local, "get").mockImplementation(
+      async (keys?: Parameters<typeof originalGet>[0]) => {
+        if (keys === "opencode.config") throw new Error("storage indisponível");
+        return originalGet(keys);
+      },
+    );
+
+    await loadWorker();
+
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(0);
+  });
+
+  it("mantém o histórico global quando o ready chega no meio da inicialização", async () => {
+    installFetch({
+      sessions: [
+        makeSession({ id: "ses_dentro", location: { directory: "/tmp/ws" } }),
+        makeSession({
+          id: "ses_fora",
+          location: { directory: "/home/marcos" },
+        }),
+      ],
+    });
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374",
+        token: "tok",
+        permissionMode: "ask",
+      },
+    });
+    let releaseModel!: () => void;
+    const modelGate = new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    });
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/api/model") && !url.includes("/api/model/default"))
+          await modelGate;
+        return baseFetch(input as RequestInfo, init);
+      }),
+    );
+
+    // O init fica preso em `/api/model`; o `ready` adota a pasta no meio.
+    await loadWorker();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.message({ type: "ready", v: 1, workspace: "/tmp/ws" });
+    await flush(20);
+    releaseModel();
+    await flush(20);
+
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({ directory: "/tmp/ws" });
+
+    const response = await callWorker({ type: "sessions:list" });
+    expect(
+      response.snapshot.sessions.map((session: { id: string }) => session.id),
+    ).toEqual(["ses_dentro", "ses_fora"]);
+  });
+});
+
+describe("service-worker: eventos SSE", () => {
+  async function withSse(): Promise<void> {
+    await loadWorker();
+    await pairWorker();
+    // A seleção automática do pairing não adota a sessão; notificações e
+    // badge só valem para conversas da extensão.
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+  }
+
+  /** Aguarda o estado refletir um evento sem depender do número de ticks. */
+  async function waitForSnapshot(
+    check: (snapshot: any) => boolean,
+  ): Promise<any> {
+    let snapshot: any = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      snapshot = (await callWorker({ type: "state:get" })).snapshot;
+      if (check(snapshot)) return snapshot;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return snapshot;
+  }
+
+  it("acompanha texto, raciocínio e ferramentas", async () => {
+    await withSse();
+    pushEvent("session.text.started", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+    });
+    pushEvent("session.text.delta", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+      delta: "Olá ",
+    });
+    pushEvent("session.reasoning.delta", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+      delta: "thinking",
+    });
+    pushEvent("session.tool.input.started", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+      id: "call_1",
+      name: "shell",
+    });
+    pushEvent("session.tool.called", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+      id: "call_1",
+      input: { command: "ls" },
+      executed: true,
+    });
+    pushEvent("session.tool.success", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_a",
+      id: "call_1",
+      content: [{ type: "text", text: "saída" }],
+      executed: true,
+    });
+    await flush();
+    const response = await callWorker({ type: "state:get" });
+    const message = response.snapshot.messages.find(
+      (item: any) => item.id === "msg_a",
+    );
+    expect(message.text).toContain("Olá ");
+    expect(message.reasoning).toContain("thinking");
+    expect(message.tools[0]).toMatchObject({
+      id: "call_1",
+      name: "shell",
+      status: "ok",
+      output: "saída",
+    });
+  });
+
+  it("acompanha tokens e custo e orienta quando faltam créditos", async () => {
+    await withSse();
+    pushEvent("session.text.started", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_usage",
+      ordinal: 0,
+    });
+    pushEvent("session.step.ended", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_usage",
+      finish: "stop",
+      tokens: {
+        input: 83,
+        output: 45,
+        reasoning: 5,
+        cache: { read: 12, write: 3 },
+      },
+      cost: 0.0005,
+    });
+    pushEvent("session.execution.failed", {
+      sessionID: "ses_test",
+      error: { name: "ProviderError", data: { message: "insufficient funds" } },
+    });
+    await flush();
+
+    const response = await callWorker({ type: "state:get" });
+    const assistant = response.snapshot.messages.find(
+      (item: any) => item.id === "msg_usage",
+    );
+    expect(assistant.usage).toEqual({
+      input: 83,
+      output: 45,
+      reasoning: 5,
+      cacheRead: 12,
+      cacheWrite: 3,
+      cost: 0.0005,
+    });
+    expect(assistant.error).toContain("insufficient funds");
+    expect(assistant.error).toMatch(/balance and spending limits/i);
+  });
+
+  it("trata retry, falha, interrupção e conclusão nativos", async () => {
+    await withSse();
+    pushEvent("session.retry.scheduled", {
+      sessionID: "ses_test",
+      assistantMessageID: "msg_retry",
+      attempt: 2,
+      at: Date.now() + 2000,
+      error: { name: "ProviderError", data: { message: "sobrecarga" } },
+    });
+    await flush();
+    let response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.statusMessage).toMatch(/tentativa 2/);
+
+    pushEvent("session.execution.failed", {
+      sessionID: "ses_test",
+      error: { message: "falhou" },
+    });
+    await flush();
+    response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.statusMessage).toBeNull();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_test" });
+    await flush();
+    expect(chrome.notifications.create).toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+
+    pushEvent("session.execution.interrupted", {
+      sessionID: "ses_test",
+    });
+    await flush();
+    response = await callWorker({ type: "state:get" });
+    expect(response.snapshot.busy).toBe(false);
+  });
+
+  it("mostra no chat o error enviado por session.execution.failed", async () => {
+    await withSse();
+    pushEvent("session.execution.started", { sessionID: "ses_test" });
+    pushEvent("session.execution.failed", {
+      sessionID: "ses_test",
+      error: {
+        name: "ProviderError",
+        data: { message: "insufficient funds" },
+      },
+    });
+    await flush();
+
+    const response = await callWorker({ type: "state:get" });
+    const assistant = response.snapshot.messages.find(
+      (item: any) => item.kind === "assistant",
+    );
+    expect(response.snapshot.busy).toBe(false);
+    expect(assistant.error).toContain("insufficient funds");
+    expect(assistant.error).toMatch(/balance and spending limits/i);
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+  });
+
+  it("atualiza o resumo da sessão depois da execução", async () => {
+    await withSse();
+    apiCalls.length = 0;
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_test" });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await flush();
+
+    expect(
+      apiCalls.some((call) => call.url.includes("/api/session")),
+    ).toBe(true);
+  });
+
+  it("atualiza título de sessão renomeada", async () => {
+    await withSse();
+    pushEvent("session.renamed", {
+      sessionID: "ses_test",
+      title: "Novo título",
+    });
+    const snapshot = await waitForSnapshot((state) =>
+      state.sessions.some(
+        (item: any) => item.id === "ses_test" && item.title === "Novo título",
+      ),
+    );
+    expect(
+      snapshot.sessions.find((item: any) => item.id === "ses_test").title,
+    ).toBe("Novo título");
+  });
+
+  it("exibe o formulário de pergunta e o remove quando respondido", async () => {
+    await withSse();
+    const form = makeForm();
+    pushEvent("form.created", { form });
+
+    let snapshot = await waitForSnapshot((state) => state.forms.length === 1);
+    expect(snapshot.forms[0]).toMatchObject({ id: "frm_1" });
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+    expect(chrome.notifications.create).toHaveBeenCalled();
+
+    // Form duplicado ou de outra sessão não entra na lista.
+    pushEvent("form.created", { form });
+    pushEvent("form.created", {
+      form: { ...form, id: "frm_outro", sessionID: "ses_outro" },
+    });
+    await flush();
+    snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.forms).toHaveLength(1);
+
+    pushEvent("form.replied", { id: "frm_1", sessionID: "ses_test", answer: { q0: "Yes" } });
+    snapshot = await waitForSnapshot((state) => state.forms.length === 0);
+    expect(snapshot.forms).toHaveLength(0);
+  });
+
+  it("exibe formulário da conversa ativa sem ownership e sem avisar", async () => {
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    chrome.notifications.create.mockClear();
+    chrome.runtime.sendMessage.mockClear();
+
+    pushEvent("form.created", { form: makeForm() });
+    const snapshot = await waitForSnapshot((state) => state.forms.length === 1);
+
+    expect(snapshot.forms[0]).toMatchObject({ id: "frm_1" });
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+  });
+
+  it("remove o form em form.cancelled e ignora ids desconhecidos", async () => {
+    await withSse();
+    const form = makeForm({ id: "frm_2" });
+    pushEvent("form.created", { form });
+    await waitForSnapshot((state) => state.forms.length === 1);
+
+    pushEvent("form.cancelled", { id: form.id, sessionID: form.sessionID });
+    let snapshot = await waitForSnapshot((state) => state.forms.length === 0);
+    expect(snapshot.forms).toHaveLength(0);
+
+    pushEvent("form.replied", { id: "frm_inexistente", sessionID: "ses_test", answer: {} });
+    await flush();
+    snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.forms).toHaveLength(0);
+  });
+});
+
+describe("service-worker: ownership de sessões", () => {
+  const sessionsWithCli = () => [
+    makeSession({ id: "ses_test", title: "Extensão", time: { created: 1, updated: 3 } }),
+    makeSession({ id: "ses_owned", title: "Adotada", time: { created: 1, updated: 2 } }),
+    makeSession({ id: "ses_cli", title: "CLI", time: { created: 1, updated: 1 } }),
+  ];
+
+  it("não notifica nem marca badge para sessão que não é da extensão", async () => {
+    installFetch({ sessions: sessionsWithCli() });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    chrome.notifications.create.mockClear();
+    chrome.runtime.sendMessage.mockClear();
+    chrome.action.setBadgeText.mockClear();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_cli" });
+    await flush();
+
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+    expect(chrome.action.setBadgeText).not.toHaveBeenCalledWith({ text: "1" });
+    const snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(
+      snapshot.sessionMeta.find((item: any) => item.sessionID === "ses_cli")
+        ?.unread,
+    ).toBeFalsy();
+  });
+
+  it("notifica e conta no badge uma sessão da extensão em segundo plano", async () => {
+    installFetch({ sessions: sessionsWithCli() });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "session:select", id: "ses_owned" });
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+    chrome.notifications.create.mockClear();
+    chrome.runtime.sendMessage.mockClear();
+    chrome.action.setBadgeText.mockClear();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_owned" });
+    await flush();
+
+    expect(chrome.notifications.create).toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: "1" });
+  });
+
+  it("ignora formulário de sessão que não é da extensão", async () => {
+    installFetch({ sessions: sessionsWithCli() });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    chrome.notifications.create.mockClear();
+    chrome.runtime.sendMessage.mockClear();
+
+    pushEvent("form.created", {
+      form: makeForm({ id: "frm_cli", sessionID: "ses_cli" }),
+    });
+    await flush();
+
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "PLAY_NOTIFICATION",
+    });
+    const snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.forms).toHaveLength(0);
+    expect(
+      snapshot.sessionMeta.some((item: any) => item.sessionID === "ses_cli"),
+    ).toBe(false);
+  });
+
+  it("adota a sessão usada por prompt e a criada por nova conversa", async () => {
+    installFetch({ sessions: [makeSession({ id: "ses_cli" })] });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+
+    await callWorker({ type: "prompt", input: { sessionID: "ses_cli", id: "msg_test", text: "oi" } });
+    await flush();
+    let owned = chrome.storage.session.data.get("sessionOwnership") as string[];
+    expect(owned).toContain("ses_cli");
+
+    await callWorker({ type: "session:new" });
+    await flush();
+    owned = chrome.storage.session.data.get("sessionOwnership") as string[];
+    expect(owned).toContain("ses_nova");
+  });
+
+  it("adota a sessão ao responder um formulário", async () => {
+    installFetch({ sessions: [makeSession()] });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+
+    await callWorker({
+      type: "form:respond",
+      sessionID: "ses_test",
+      formID: "frm_1",
+      answer: { q0: "Yes" },
+    });
+    await flush();
+
+    expect(chrome.storage.session.data.get("sessionOwnership")).toContain(
+      "ses_test",
+    );
+  });
+
+  it("com painel aberto, notifica só a conversa da extensão em segundo plano", async () => {
+    installFetch({ sessions: sessionsWithCli() });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "session:select", id: "ses_owned" });
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+    const port = chrome.runtime.connect({ name: "opencode-sidebar-ui" });
+    chrome.notifications.create.mockClear();
+    chrome.runtime.sendMessage.mockClear();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_test" });
+    await flush();
+    expect(chrome.notifications.create).not.toHaveBeenCalled();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_owned" });
+    await flush();
+    expect(chrome.notifications.create).toHaveBeenCalledTimes(1);
+
+    // Sessão de CLI em segundo plano continua sem avisar.
+    pushEvent("session.execution.succeeded", { sessionID: "ses_cli" });
+    await flush();
+    expect(chrome.notifications.create).toHaveBeenCalledTimes(1);
+
+    port.disconnect();
+  });
+
+  it("restaura o ownership salvo no storage da sessão", async () => {
+    chrome.storage.session.data.set("sessionOwnership", ["ses_cli"]);
+    installFetch({ sessions: sessionsWithCli() });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    chrome.notifications.create.mockClear();
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_cli" });
+    await flush();
+
+    expect(chrome.notifications.create).toHaveBeenCalled();
+  });
+
+  it("remove do ownership quando a sessão é excluída", async () => {
+    installFetch({ sessions: [makeSession()] });
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+    expect(chrome.storage.session.data.get("sessionOwnership")).toContain(
+      "ses_test",
+    );
+
+    await callWorker({ type: "session:delete", id: "ses_test" });
+    await flush();
+    expect(chrome.storage.session.data.get("sessionOwnership")).not.toContain(
+      "ses_test",
+    );
+  });
+
+  it("limpa o ownership ao desconectar", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({ type: "session:select", id: "ses_test" });
+    await flush();
+
+    await callWorker({ type: "unpair" });
+    expect(chrome.storage.session.data.get("sessionOwnership")).toEqual([]);
+  });
+
+  it("preserva o modelo padrão salvo quando a listagem vem vazia", async () => {
+    installFetch({
+      models: [],
+      serverDefault: makeModel({ id: "model-2", providerID: "provider-2" }),
+    });
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374",
+        token: "tok",
+        permissionMode: "ask",
+        defaultModel: { id: "model-9", providerID: "provider-9" },
+      },
+    });
+    await loadWorker();
+
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(
+      (stored["opencode.config"] as { defaultModel?: unknown }).defaultModel,
+    ).toEqual({ id: "model-9", providerID: "provider-9" });
+  });
+
+  it("cria a nova conversa com o modelo salvo nas configurações", async () => {
+    installFetch({
+      models: [
+        makeModel(),
+        makeModel({ id: "model-2", providerID: "provider-2" }),
+      ],
+    });
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:49374",
+        token: "tok",
+        permissionMode: "allow",
+        defaultModel: { id: "model-2", providerID: "provider-2" },
+      },
+    });
+    await loadWorker();
+    apiCalls.length = 0;
+
+    const response = await callWorker({ type: "session:new" });
+    expect(response.ok).toBe(true);
+    const created = apiCalls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/session"),
+    );
+    expect(created?.body).toMatchObject({
+      model: { id: "model-2", providerID: "provider-2" },
+    });
+  });
+});
+
+describe("service-worker: relay e ferramentas", () => {
+  async function withSocket(): Promise<FakeWebSocket> {
+    await loadWorker();
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    await flush();
+    return socket;
+  }
+
+  async function toolRequest(
+    socket: FakeWebSocket,
+    id: string,
+    tool: string,
+    args: Record<string, unknown>,
+  ): Promise<any> {
+    socket.message({ type: "tool_request", id, tool, args, sessionID: "ses_relay" });
+    await flush(20);
+    return socket
+      .sentJson()
+      .find((message) => message.type === "tool_result" && message.id === id);
+  }
+
+  function currentTabId(result: any): number {
+    return JSON.parse(result.content).currentTabId as number;
+  }
+
+  it("responde hello ao abrir o socket", async () => {
+    const socket = await withSocket();
+    expect(socket.sentJson()[0]).toMatchObject({
+      type: "hello",
+      extensionId: "test-extension-id",
+    });
+  });
+
+  it("executa tool_request e devolve tool_result", async () => {
+    const socket = await withSocket();
+    socket.message({
+      type: "tool_request",
+      id: "t1",
+      tool: "tabs_context",
+      args: { createIfEmpty: true },
+      sessionID: "ses_relay",
+    });
+    await flush(20);
+    const result = socket
+      .sentJson()
+      .find((message) => message.type === "tool_result");
+    expect(result).toMatchObject({ id: "t1", ok: true });
+    expect(result.content).toContain("tabGroupId");
+  });
+
+  it("devolve error quando a ferramenta falha", async () => {
+    const socket = await withSocket();
+    socket.message({
+      type: "tool_request",
+      id: "t_setup",
+      tool: "tabs_context",
+      args: { createIfEmpty: true },
+      sessionID: "ses_relay",
+    });
+    await flush(20);
+    socket.message({
+      type: "tool_request",
+      id: "t2",
+      tool: "navigate",
+      args: { url: "ftp://exemplo.com" },
+      sessionID: "ses_relay",
+    });
+    await flush(20);
+    const result = socket
+      .sentJson()
+      .find((message) => message.type === "tool_result" && message.id === "t2");
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/http/);
+  });
+
+  it("não abre grupo quando sessão sem aba pede uma tool de leitura", async () => {
+    const socket = await withSocket();
+    socket.message({
+      type: "tool_request",
+      id: "t_sub",
+      tool: "read_page",
+      args: {},
+      sessionID: "ses_subagente",
+    });
+    await flush(20);
+    const result = socket
+      .sentJson()
+      .find(
+        (message) => message.type === "tool_result" && message.id === "t_sub",
+      );
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("has no browser tab");
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    expect(chrome.tabs.group).not.toHaveBeenCalled();
+  });
+
+  it("ignora cancelamento de chamada inexistente", async () => {
+    const socket = await withSocket();
+    socket.message({ type: "cancel", id: "nao-existe" });
+    await flush();
+    expect(
+      socket.sentJson().some((message) => message.type === "tool_result"),
+    ).toBe(false);
+  });
+
+  it("para a execução com browser:stop", async () => {
+    await withSocket();
+    const response = await callWorker(
+      { type: "browser:stop" },
+      { tab: { id: 5 } },
+    );
+    expect(response).toEqual({ ok: true });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(5, {
+      type: "indicator:hide",
+    });
+  });
+
+  it("reconecta o relay a pedido", async () => {
+    await withSocket();
+    const response = await callWorker({ type: "relay:reconnect" });
+    await flush();
+    expect(response.ok).toBe(true);
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(1);
+  });
+
+  it("mantém a presença ao navegar e a esquece quando a aba fecha", async () => {
+    const socket = await withSocket();
+    const context = await toolRequest(socket, "ctx", "tabs_context", { createIfEmpty: true });
+    const tabId = currentTabId(context);
+
+    chrome.tabs.sendMessage.mockClear();
+    await toolRequest(socket, "wait", "computer", {
+      action: "wait",
+      duration: 0.1,
+      tabId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(tabId, {
+      type: "indicator:show",
+    });
+
+    chrome.tabs.sendMessage.mockClear();
+    chrome.tabs.onUpdated.emit(tabId, { status: "complete" });
+    await flush();
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(tabId, {
+      type: "indicator:show",
+    });
+
+    chrome.tabs.sendMessage.mockClear();
+    chrome.tabs.onRemoved.emit(tabId, {});
+    chrome.tabs.onUpdated.emit(tabId, { status: "complete" });
+    await flush();
+    expect(chrome.tabs.sendMessage).not.toHaveBeenCalledWith(tabId, {
+      type: "indicator:show",
+    });
+  });
+
+  it("injeta o content script quando a aba ainda não tem receptor", async () => {
+    const socket = await withSocket();
+    const context = await toolRequest(socket, "ctx", "tabs_context", { createIfEmpty: true });
+    const tabId = currentTabId(context);
+
+    chrome.tabs.sendMessage.mockClear();
+    chrome.scripting.executeScript.mockClear();
+    chrome.tabs.sendMessage.mockRejectedValueOnce(new Error("sem receptor"));
+
+    await toolRequest(socket, "wait", "computer", {
+      action: "wait",
+      duration: 0.1,
+      tabId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(chrome.scripting.executeScript).toHaveBeenCalledWith({
+      target: { tabId, frameIds: [0] },
+      files: ["assets/content.js"],
+    });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(tabId, {
+      type: "indicator:show",
+    });
+  });
+
+  it("esconde a presença das outras abas da sessão ao parar", async () => {
+    const socket = await withSocket();
+    const context = await toolRequest(socket, "ctx", "tabs_context", { createIfEmpty: true });
+    const tabA = currentTabId(context);
+    const created = await toolRequest(socket, "create", "tabs_create", {
+      url: "https://outra.example",
+    });
+    const tabB = Number(/Tab ID: (\d+)/.exec(created.content)?.[1]);
+    expect(tabB).toBeGreaterThan(0);
+
+    await toolRequest(socket, "wait", "computer", {
+      action: "wait",
+      duration: 0.1,
+      tabId: tabA,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    chrome.tabs.sendMessage.mockClear();
+
+    const response = await callWorker({ type: "browser:stop" }, { tab: { id: tabB } });
+    await flush(20);
+
+    expect(response).toEqual({ ok: true });
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(tabA, {
+      type: "indicator:hide",
+    });
+  });
+
+  it("esconde a presença quando a tool falha depois de mostrá-la", async () => {
+    const socket = await withSocket();
+    const context = await toolRequest(socket, "ctx", "tabs_context", { createIfEmpty: true });
+    const tabId = currentTabId(context);
+
+    chrome.tabs.sendMessage.mockClear();
+    chrome.debugger.sendCommand.mockImplementation(
+      (_target: unknown, method: string, _params: unknown, callback?: (result: unknown) => void) => {
+        chrome.runtime.lastError =
+          method === "Input.insertText" ? { message: "aba sumiu" } : undefined;
+        callback?.(undefined);
+      },
+    );
+
+    const result = await toolRequest(socket, "type", "computer", {
+      action: "type",
+      text: "abc",
+      tabId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(result.ok).toBe(false);
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(tabId, {
+      type: "indicator:hide",
+    });
+  });
+
+  it("aceita a preferência de reduced motion da aba", async () => {
+    await withSocket();
+    const response = await callWorker(
+      { type: "indicator:prefers-reduced-motion", value: true },
+      { tab: { id: 1 } },
+    );
+
+    expect(response).toEqual({ ok: true });
+  });
+});
+
+describe("service-worker: alarmes, atalhos e storage", () => {
+  it("trata alarme de keepalive", async () => {
+    await loadWorker();
+    chrome.offscreen.hasDocument = vi.fn(async () => true);
+    chrome.offscreen.createDocument.mockClear();
+    chrome.alarms.onAlarm.emit({ name: "keepalive" });
+    await flush();
+    expect(chrome.offscreen.createDocument).not.toHaveBeenCalled();
+  });
+
+  it("abre o side panel pelo atalho", async () => {
+    await loadWorker();
+    chrome.commands.onCommand.emit("toggle-side-panel");
+    await flush();
+    expect(chrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 1 });
+  });
+
+  it("recarrega listas quando o storage muda", async () => {
+    await loadWorker();
+    chrome.__state.emitStorageChanged(
+      { "permissions.allow": { newValue: ["example.com"] } },
+      "local",
+    );
+    await flush();
+    const response = await callWorker({ type: "state:get" });
+    expect(response.ok).toBe(true);
+  });
+
+  it("abre as opções", async () => {
+    await loadWorker();
+    await callWorker({ type: "open:options" });
+    expect(chrome.runtime.openOptionsPage).toHaveBeenCalled();
+  });
+});
+
+describe("service-worker: sessões paralelas", () => {
+  const twoSessions = () => [
+    makeSession({
+      id: "ses_a",
+      title: "Conversa A",
+      time: { created: 1, updated: 3 },
+    }),
+    makeSession({
+      id: "ses_b",
+      title: "Conversa B",
+      time: { created: 1, updated: 2 },
+    }),
+  ];
+
+  async function withTwoSessions(): Promise<void> {
+    installFetch({ sessions: twoSessions() });
+    await loadWorker();
+    const paired = await pairWorker();
+    expect(paired.ok, paired.error).toBe(true);
+    await flush();
+  }
+
+  it("mantém o estado de uma sessão em segundo plano", async () => {
+    await withTwoSessions();
+    // A sessão precisa ser adotada para contar no badge/notificação.
+    await callWorker({ type: "session:select", id: "ses_a" });
+    pushEvent("session.text.started", {
+      sessionID: "ses_a",
+      assistantMessageID: "msg_a",
+    });
+    pushEvent("session.text.delta", {
+      sessionID: "ses_a",
+      assistantMessageID: "msg_a",
+      delta: "primeira",
+    });
+    await flush();
+    let snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.activeSessionID).toBe("ses_a");
+    expect(snapshot.messages[0].text).toBe("primeira");
+
+    await callWorker({ type: "session:select", id: "ses_b" });
+    pushEvent("session.execution.started", { sessionID: "ses_a" });
+    pushEvent("session.text.delta", {
+      sessionID: "ses_a",
+      assistantMessageID: "msg_a",
+      delta: " e segunda",
+    });
+    await flush();
+
+    snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.activeSessionID).toBe("ses_b");
+    expect(snapshot.messages).toEqual([]);
+    expect(snapshot.sessionMeta).toContainEqual({
+      sessionID: "ses_a",
+      busy: true,
+      unread: false,
+    });
+
+    pushEvent("session.execution.succeeded", { sessionID: "ses_a" });
+    await flush();
+    snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.sessionMeta).toContainEqual({
+      sessionID: "ses_a",
+      busy: false,
+      unread: true,
+    });
+
+    await callWorker({ type: "session:select", id: "ses_a" });
+    snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.activeSessionID).toBe("ses_a");
+    expect(
+      snapshot.messages.some((item: any) =>
+        String(item.text).includes("e segunda"),
+      ),
+    ).toBe(true);
+    expect(
+      snapshot.sessionMeta.find((item: any) => item.sessionID === "ses_a")
+        ?.unread,
+    ).toBe(false);
+  });
+
+  it("segue o grupo de abas em foco", async () => {
+    installFetch({ sessions: twoSessions() });
+    chrome.storage.session.data.set("tabGroups", [
+      { sessionID: "ses_b", groupId: 200, mainTabId: 12 },
+    ]);
+    chrome.__state.addGroup({ id: 200, title: "OpenCode · Conversa B" });
+    chrome.__state.addTab({
+      id: 12,
+      groupId: 200,
+      url: "https://b.example/",
+      active: true,
+    });
+
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    expect((await callWorker({ type: "state:get" })).snapshot.activeSessionID).toBe(
+      "ses_a",
+    );
+
+    chrome.tabs.onActivated.emit({ tabId: 12 });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await flush();
+
+    const snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.activeSessionID).toBe("ses_b");
+  });
+
+  it("não troca de sessão em aba fora de grupo", async () => {
+    await withTwoSessions();
+    const loose = chrome.__state.addTab({
+      id: 77,
+      url: "https://solto.example/",
+      active: true,
+    });
+
+    chrome.tabs.onActivated.emit({ tabId: loose.id });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await flush();
+
+    expect((await callWorker({ type: "state:get" })).snapshot.activeSessionID).toBe(
+      "ses_a",
+    );
+  });
+
+  it("interrompe apenas a sessão pedida", async () => {
+    await withTwoSessions();
+    await callWorker({ type: "prompt", input: { sessionID: "ses_a", id: "msg_first", text: "primeira" } });
+    await callWorker({ type: "session:select", id: "ses_b" });
+    await callWorker({ type: "prompt", input: { sessionID: "ses_b", id: "msg_second", text: "segunda" } });
+
+    const response = await callWorker({
+      type: "interrupt",
+      sessionID: "ses_a",
+    });
+
+    expect(response.snapshot.activeSessionID).toBe("ses_b");
+    expect(response.snapshot.busy).toBe(true);
+    expect(response.snapshot.sessionMeta).toContainEqual({
+      sessionID: "ses_a",
+      busy: false,
+      unread: false,
+    });
+    expect(
+      apiCalls.some((call) => call.url.endsWith("/api/session/ses_a/interrupt")),
+    ).toBe(true);
+    expect(
+      apiCalls.some((call) => call.url.endsWith("/api/session/ses_b/interrupt")),
+    ).toBe(false);
+  });
+
+  it("excluir a sessão libera o grupo de abas", async () => {
+    installFetch();
+    chrome.storage.session.data.set("tabGroups", [
+      { sessionID: "ses_test", groupId: 200, mainTabId: 12 },
+    ]);
+    chrome.__state.addGroup({ id: 200 });
+    chrome.__state.addTab({
+      id: 12,
+      groupId: 200,
+      url: "about:blank",
+      active: false,
+    });
+
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    await callWorker({ type: "session:delete", id: "ses_test" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flush();
+
+    expect(chrome.__state.tabs.has(12)).toBe(false);
+    expect(chrome.storage.session.data.get("tabGroups") ?? []).toEqual([]);
+  });
+});
+
+describe("service-worker: correções da revisão", () => {
+  const sessions = () => [
+    makeSession({ id: "ses_a", time: { created: 1, updated: 3 } }),
+    makeSession({ id: "ses_b", time: { created: 1, updated: 2 } }),
+  ];
+
+  async function withSessions(): Promise<void> {
+    installFetch({ sessions: sessions() });
+    await loadWorker();
+    const paired = await pairWorker();
+    expect(paired.ok, paired.error).toBe(true);
+    await flush();
+  }
+
+  it("ignora a seleção de uma sessão que não existe", async () => {
+    await withSessions();
+
+    const response = await callWorker({
+      type: "session:select",
+      id: "ses_fantasma",
+    });
+
+    expect(response.snapshot.activeSessionID).toBe("ses_a");
+  });
+
+  it("cai para a primeira sessão quando a ativa desaparece", async () => {
+    await withSessions();
+    installFetch({
+      sessions: [
+        makeSession({ id: "ses_b", time: { created: 1, updated: 9 } }),
+      ],
+    });
+
+    const response = await callWorker({ type: "sessions:list" });
+
+    expect(
+      response.snapshot.sessions.map((session: any) => session.id),
+    ).toEqual(["ses_b"]);
+    expect(response.snapshot.activeSessionID).toBe("ses_b");
+  });
+
+  it("para todas as execuções quando a aba não pertence a um grupo", async () => {
+    await withSessions();
+    await callWorker({ type: "prompt", input: { sessionID: "ses_a", id: "msg_first", text: "primeira" } });
+    await callWorker({ type: "prompt", input: { sessionID: "ses_b", id: "msg_second", text: "segunda" } });
+
+    await callWorker({ type: "browser:stop" }, { tab: { id: 999 } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await flush();
+
+    expect(
+      apiCalls.some((call) => call.url.endsWith("/api/session/ses_a/interrupt")),
+    ).toBe(true);
+    expect(
+      apiCalls.some((call) => call.url.endsWith("/api/session/ses_b/interrupt")),
+    ).toBe(true);
+  });
+});
+
+describe("service-worker: nova conversa e grupo de abas", () => {
+  it("não cria grupo ao iniciar uma conversa por padrão", async () => {
+    await loadWorker();
+    await pairWorker();
+
+    const response = await callWorker({ type: "session:new" });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(response.groupCreated).toBe(false);
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+  });
+
+  it("cria o grupo na janela informada quando a opção está ligada", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { autoGroupNewSessions: true },
+    });
+
+    const response = await callWorker({ type: "session:new", windowId: 7 });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(response.groupCreated).toBe(true);
+    expect(chrome.tabs.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        windowId: 7,
+        url: "about:blank",
+        active: false,
+      }),
+    );
+    const records = (chrome.storage.session.data.get("tabGroups") ??
+      []) as Array<{ sessionID: string; groupId: number }>;
+    expect(records.some((record) => record.sessionID === "ses_nova")).toBe(
+      true,
+    );
+    expect(chrome.tabGroups.update).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ title: "OpenCode · Nova" }),
+    );
+  });
+
+  it("mantém a conversa quando o grupo não pode ser criado", async () => {
+    await loadWorker();
+    await pairWorker();
+    await callWorker({
+      type: "settings:update",
+      patch: { autoGroupNewSessions: true },
+    });
+    chrome.tabs.create.mockRejectedValueOnce(new Error("sem janela"));
+
+    const response = await callWorker({ type: "session:new", windowId: 7 });
+
+    expect(response.ok, response.error).toBe(true);
+    expect(response.groupCreated).toBe(false);
+    expect(response.snapshot.activeSessionID).toBe("ses_nova");
+  });
+
+  it("libera o grupo quando a sessão é excluída em outro cliente", async () => {
+    installFetch();
+    chrome.storage.session.data.set("tabGroups", [
+      { sessionID: "ses_test", groupId: 200, mainTabId: 12 },
+    ]);
+    chrome.__state.addGroup({ id: 200 });
+    chrome.__state.addTab({
+      id: 12,
+      groupId: 200,
+      url: "about:blank",
+      active: false,
+    });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+
+    pushEvent("session.deleted", { sessionID: "ses_test" });
+    await flush();
+
+    expect(chrome.__state.tabs.has(12)).toBe(false);
+    expect(chrome.storage.session.data.get("tabGroups") ?? []).toEqual([]);
+    expect((await callWorker({ type: "state:get" })).snapshot.activeSessionID).toBeNull();
+  });
+});
+
+describe("service-worker: sessão excluída", () => {
+  it("ignora eventos atrasados da sessão removida", async () => {
+    await loadWorker();
+    await pairWorker();
+    await flush();
+
+    pushEvent("session.deleted", { sessionID: "ses_test" });
+    pushEvent("session.step.started", { sessionID: "ses_test" });
+    await flush();
+
+    const snapshot = (await callWorker({ type: "state:get" })).snapshot;
+    expect(snapshot.activeSessionID).toBeNull();
+    expect(
+      (snapshot.sessionMeta ?? []).some(
+        (item: any) => item.sessionID === "ses_test",
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("service-worker: exclusão com outras sessões", () => {
+  it("escolhe a sessão mais recente quando a ativa é excluída", async () => {
+    installFetch({
+      sessions: [
+        makeSession({ id: "ses_a", time: { created: 1, updated: 3 } }),
+        makeSession({ id: "ses_b", time: { created: 1, updated: 2 } }),
+      ],
+    });
+    await loadWorker();
+    await pairWorker();
+    await flush();
+    expect((await callWorker({ type: "state:get" })).snapshot.activeSessionID).toBe(
+      "ses_a",
+    );
+
+    pushEvent("session.deleted", { sessionID: "ses_a" });
+    await flush();
+
+    expect((await callWorker({ type: "state:get" })).snapshot.activeSessionID).toBe(
+      "ses_b",
+    );
+  });
+});
