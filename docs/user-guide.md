@@ -28,6 +28,14 @@ to send. During generation the composer can steer the conversation; Stop
 independently interrupts generation. Reading upward does not jump to the bottom;
 Back to latest resumes following new replies.
 
+While a reply is streaming, you can change the conversation's agent, model or
+reasoning variant and prepare the next message. These controls update session
+configuration through OpenCode; they do not restart or regenerate the current
+reply. When the new settings affect subsequent model calls depends on the
+server's execution timing. You can also connect or remove browser tabs while
+generation continues. Connecting a tab adds it to the conversation's browser
+context; it does not automatically read the page or send a new message.
+
 Page append preserves your draft; direct send submits only supplied content.
 Draft edits remain in panel memory and can be lost when the panel closes.
 

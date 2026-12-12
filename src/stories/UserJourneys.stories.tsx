@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import type { ComponentProps, ReactNode } from "react"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { expect } from "storybook/test"
+import { expect, screen } from "storybook/test"
 import type { ModelRef, SessionCreateInput, SessionInfo } from "@opencode/client"
 import { Menu, Plus, Settings } from "lucide-react"
 import { SessionDrawer } from "../sidepanel/SessionDrawer"
@@ -240,5 +240,24 @@ export const Step9_StreamingAndSteering: Story = {
     await userEvent.keyboard("{Enter}")
     await expect(canvas.getByText("请先处理滚动问题", { exact: true })).toBeVisible()
     await expect(input).toHaveValue("")
+  },
+}
+
+export const Step10_StreamingConfigurationAndBrowserContext: Story = {
+  globals: { locale: "en" },
+  render: () => <Workspace streaming />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /OpenCode agent:/ }))
+    await expect(screen.getByRole("button", { name: "Plan" })).toBeEnabled()
+    await userEvent.click(screen.getByRole("button", { name: "Plan" }))
+    await expect(canvas.getByRole("button", { name: /OpenCode agent: Plan/ })).toBeVisible()
+    await userEvent.click(canvas.getByRole("button", { name: /Claude Sonnet/ }))
+    await expect(screen.getByRole("button", { name: "high" })).toBeEnabled()
+    await userEvent.click(screen.getByRole("button", { name: "high" }))
+    await userEvent.keyboard("{Escape}")
+    await userEvent.click(canvas.getByRole("button", { name: "Show 2 connected tabs" }))
+    await userEvent.click(screen.getByRole("button", { name: "Connect a new tab" }))
+    await expect(canvas.getByRole("button", { name: /Show .* connected tab/ })).toBeVisible()
+    await expect(canvas.getByRole("button", { name: /Stop/ })).toBeEnabled()
   },
 }

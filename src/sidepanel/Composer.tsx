@@ -1,3 +1,4 @@
+/** @aiPurpose Compose drafts and configure the conversation independently of response streaming. */
 import { useEffect, useRef, useState } from "react"
 import { Check, Plus } from "lucide-react"
 import { IMAGE_TYPES, isPromptImage, type ConversationDraft } from "../shared/draft"
@@ -62,6 +63,10 @@ interface Props {
   onStop: () => void
 }
 
+/**
+ * @aiPurpose Keep draft, conversation settings and browser context available during generation.
+ * @aiUsage Supply session-scoped callbacks; busy controls steer/stop behavior, not configuration access.
+ */
 export function Composer({
   activeSessionID,
   models,
@@ -250,7 +255,7 @@ export function Composer({
             {onAttachTab && onDetachTab ? (
               hasConnectedTabs ? (
                 <Popover open={contextMenuOpen} onOpenChange={setContextMenuOpen} side="top" align="start" className="session-attach-menu" ariaLabel={t("session.attach.menu")} trigger={
-                  <IconButton className={`session-attach${relayConnected ? " connected is-connected" : ""}`} style={{ height: 28, minWidth: 28, flexShrink: 0 }} disabled={busy || !activeSessionID} title={t("session.attach.title", { count: contextTabs.length, error: contextError ?? null })} aria-label={t("session.attach.aria", { count: contextTabs.length })}>
+                  <IconButton className={`session-attach${relayConnected ? " connected is-connected" : ""}`} style={{ height: 28, minWidth: 28, flexShrink: 0 }} disabled={!activeSessionID} title={t("session.attach.title", { count: contextTabs.length, error: contextError ?? null })} aria-label={t("session.attach.aria", { count: contextTabs.length })}>
                     <LinkIcon size={14} /><span className="session-attach-count" aria-hidden="true">{contextTabs.length}</span>
                   </IconButton>
                 }>
@@ -265,22 +270,22 @@ export function Composer({
                       </li>
                     ))}
                   </ul>
-                  <Button className="session-attach-add" onClick={() => { setContextMenuOpen(false); onAttachTab() }} disabled={busy}><LinkIcon size={14} />{t("session.attach.add")}</Button>
+                  <Button className="session-attach-add" onClick={() => { setContextMenuOpen(false); onAttachTab() }}><LinkIcon size={14} />{t("session.attach.add")}</Button>
                 </Popover>
               ) : (
-                <IconButton className="session-attach" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={onAttachTab} disabled={busy || !activeSessionID} title={t("session.attach.title", { count: 0, error: contextError ?? null })} aria-label={t("session.attach.aria", { count: 0 })}><LinkIcon size={14} /></IconButton>
+                <IconButton className="session-attach" style={{ width: 28, height: 28, flexShrink: 0 }} onClick={onAttachTab} disabled={!activeSessionID} title={t("session.attach.title", { count: 0, error: contextError ?? null })} aria-label={t("session.attach.aria", { count: 0 })}><LinkIcon size={14} /></IconButton>
               )
             ) : null}
             {agents.length > 0 && onAgentChange ? (
               <Popover open={roleMenuOpen} onOpenChange={setRoleMenuOpen} side="top" align="start" className="composer-role-menu" ariaLabel={t("session.agentTitle")} trigger={
-                <IconButton className="composer-role-badge" title={roleName} aria-label={`${t("session.agentTitle")}: ${roleName}`} disabled={busy || agentChanging || !roles.length} style={{ width: 28, height: 28, borderRadius: "50%", flexShrink: 0 }}>{roleInitial}</IconButton>
+                <IconButton className="composer-role-badge" title={roleName} aria-label={`${t("session.agentTitle")}: ${roleName}`} disabled={agentChanging || !activeSessionID || !roles.length} style={{ width: 28, height: 28, borderRadius: "50%", flexShrink: 0 }}>{roleInitial}</IconButton>
               }>
                 {roles.map((role) => <Button key={role.id} className="composer-role-option" aria-pressed={role.id === activeAgent} onClick={() => { onAgentChange(role.id); setRoleMenuOpen(false) }}>
                   <span>{role.name || role.id}</span>{role.id === activeAgent ? <Check size={14} aria-hidden="true" /> : null}
                 </Button>)}
               </Popover>
             ) : null}
-            {models && onModelChange ? <ModelPicker compact models={models} value={currentModel ?? null} disabled={busy} onChange={onModelChange} /> : null}
+            {models && onModelChange ? <ModelPicker compact models={models} value={currentModel ?? null} onChange={onModelChange} /> : null}
           </div>
           <div className="composer-actions" style={{ flexShrink: 0 }}>
             {stats ? <Popover side="top" align="end" className="composer-usage-menu" ariaLabel={t("composer.usageHint")} trigger={

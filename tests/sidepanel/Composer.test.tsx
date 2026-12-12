@@ -79,12 +79,54 @@ describe("sidepanel/Composer", () => {
     expect(onModelChange).toHaveBeenCalledWith({ id: "model-1", providerID: "provider-1" })
   })
 
-  it("preserva agente ausente e bloqueia os controles enquanto busy", () => {
+  it("keeps conversation controls available while streaming and preserves a missing agent", () => {
     render(<Controlled value="" busy controls={{ activeSessionID: "ses_test", activeAgent: "removed", agents: [makeAgent()], onAgentChange: vi.fn(), models: [makeModel()], onModelChange: vi.fn(), onAttachTab: vi.fn(), onDetachTab: vi.fn() }} />)
     expect(screen.getByTitle("removed")).toHaveTextContent("R")
-    expect(screen.getByTitle("removed")).toBeDisabled()
-    expect(screen.getByTitle("OpenCode model")).toBeDisabled()
-    expect(screen.getByRole("button", { name: "Connect current tab" })).toBeDisabled()
+    expect(screen.getByTitle("removed")).toBeEnabled()
+    expect(screen.getByTitle("OpenCode model")).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Connect current tab" })).toBeEnabled()
+  })
+
+  it("changes agent, model and reasoning variant while streaming without stopping", async () => {
+    const user = userEvent.setup()
+    const onAgentChange = vi.fn()
+    const onModelChange = vi.fn()
+    const onStop = vi.fn()
+    render(<Controlled value="Next question" busy onStop={onStop} controls={{
+      activeSessionID: "ses_test", activeAgent: "build",
+      agents: [makeAgent({ id: "build", name: "Build" }), makeAgent({ id: "plan", name: "Plan" })],
+      onAgentChange, onModelChange,
+      models: [makeModel({ variants: [{ id: "low" }, { id: "high" }] }), makeModel({ id: "model-2", name: "Model Two" })],
+      currentModel: { id: "model-1", providerID: "provider-1", variant: "low" },
+    }} />)
+    await user.click(screen.getByRole("button", { name: "OpenCode agent: Build" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+    expect(onAgentChange).toHaveBeenCalledWith("plan")
+    await user.click(screen.getByRole("button", { name: "Model One · low" }))
+    await user.click(screen.getByRole("button", { name: "high" }))
+    expect(onModelChange).toHaveBeenCalledWith({ id: "model-1", providerID: "provider-1", variant: "high" })
+    await user.click(screen.getByRole("button", { name: "Model Two" }))
+    expect(onModelChange).toHaveBeenCalledWith({ id: "model-2", providerID: "provider-1" })
+    expect(screen.getByRole("textbox")).toHaveValue("Next question")
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled()
+    expect(onStop).not.toHaveBeenCalled()
+  })
+
+  it("connects and removes browser context while streaming", async () => {
+    const user = userEvent.setup()
+    const onAttachTab = vi.fn()
+    const onDetachTab = vi.fn()
+    const controls = { activeSessionID: "ses_test", onAttachTab, onDetachTab }
+    const { rerender } = render(<Controlled value="" busy controls={controls} />)
+    await user.click(screen.getByRole("button", { name: "Connect current tab" }))
+    expect(onAttachTab).toHaveBeenCalledOnce()
+    rerender(<Controlled value="" busy controls={{ ...controls, contextTabs: [{ id: 9, title: "Portal", url: "https://example.com", active: true }] }} />)
+    await user.click(screen.getByRole("button", { name: "Show 1 connected tab" }))
+    await user.click(screen.getByRole("button", { name: "Connect a new tab" }))
+    expect(onAttachTab).toHaveBeenCalledTimes(2)
+    await user.click(screen.getByRole("button", { name: "Show 1 connected tab" }))
+    await user.click(screen.getByRole("button", { name: "Remove Portal from the context" }))
+    expect(onDetachTab).toHaveBeenCalledWith(9)
   })
 
   it("conecta diretamente e desabilita o botão sem sessão", async () => {

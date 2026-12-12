@@ -837,9 +837,10 @@ describe("service-worker: sessões e conversa", () => {
     expect((await chrome.storage.local.get("opencode.config"))["opencode.config"].defaultModel).toEqual(preferred);
   });
 
-  it("troca o agente pela rota nativa da sessão", async () => {
+  it("changes agent through the native session route while generating", async () => {
     await loadWorker();
     await pairWorker();
+    await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "Review this page" } });
     apiCalls.length = 0;
 
     const response = await callWorker({ type: "session:agent", id: "ses_test", agent: "plan" });
@@ -847,6 +848,7 @@ describe("service-worker: sessões e conversa", () => {
     expect(response.ok, response.error).toBe(true);
     expect(apiCalls).toContainEqual({ url: "http://127.0.0.1:49374/api/session/ses_test/agent", method: "POST", body: { agent: "plan" } });
     expect(response.snapshot.sessions.find((session: any) => session.id === "ses_test").agent).toBe("plan");
+    expect(response.snapshot.busy).toBe(true);
   });
 
   it("preserva null explícito para pasta e agente padrão do servidor", async () => {
@@ -914,13 +916,17 @@ describe("service-worker: sessões e conversa", () => {
     expect(apiCalls.some((call) => call.url.includes("/command"))).toBe(true);
   });
 
-  it("troca o modelo da sessão ativa", async () => {
+  it("changes model and variant while preserving the active generation", async () => {
     await loadWorker();
     await pairWorker();
-    await callWorker({
+    await callWorker({ type: "prompt", input: { sessionID: "ses_test", id: "msg_test", text: "Review this page" } });
+    const response = await callWorker({
       type: "session:model",
-      model: { id: "model-2", providerID: "provider-1" },
+      model: { id: "model-2", providerID: "provider-1", variant: "high" },
     });
+    expect(response.ok, response.error).toBe(true);
+    expect(response.snapshot.busy).toBe(true);
+    expect(apiCalls).toContainEqual({ url: "http://127.0.0.1:49374/api/session/ses_test/model", method: "POST", body: { model: { id: "model-2", providerID: "provider-1", variant: "high" } } });
     expect(apiCalls.some((call) => call.url.endsWith("/model"))).toBe(true);
     expect(
       apiCalls.some((call) => new URL(call.url).pathname.endsWith("/session/ses_test/agent")),

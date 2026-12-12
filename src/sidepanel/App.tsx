@@ -355,7 +355,7 @@ export default function App() {
   async function attachCurrentTab() {
     const sessionID = snapshot?.activeSessionID
     if (!sessionID) return
-    const response = await request({ type: "tabs:attach-current" })
+    const response = await request({ type: "tabs:attach-current", sessionID })
     if (!response.ok) {
       showToast(response.error)
       return

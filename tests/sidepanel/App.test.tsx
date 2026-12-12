@@ -348,7 +348,7 @@ describe("sidepanel/App", () => {
     expect(screen.getByText("https://example.com")).toBeInTheDocument()
     expect(screen.queryByText(/token=segredo/)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Connect a new tab" }))
-    expect(sent("tabs:attach-current")).toEqual({ type: "tabs:attach-current" })
+    expect(sent("tabs:attach-current")).toEqual({ type: "tabs:attach-current", sessionID: "ses_test" })
     expect(sent("tabs:list")).toEqual({ type: "tabs:list", sessionID: "ses_test" })
 
     await user.click(screen.getByRole("button", { name: "Show 1 connected tab" }))
@@ -553,9 +553,10 @@ describe("sidepanel/App", () => {
     expect(sent("session:delete")).toBeUndefined()
   })
 
-  it("troca o modelo da sessão ativa", async () => {
+  it("changes the active session model while streaming", async () => {
     const { user } = await renderApp(
       makeSnapshot({
+        busy: true,
         models: [makeModel(), makeModel({ id: "model-2", providerID: "provider-2", name: "Model Two" })],
       }),
     )
@@ -586,8 +587,8 @@ describe("sidepanel/App", () => {
     })
   })
 
-  it("troca o papel da sessão ativa com a lista da pasta dessa sessão", async () => {
-    const { user } = await renderApp(makeSnapshot({ sessions: [makeSession({ agent: "opencode-sidebar", location: { directory: "/work/project" } })] }), {
+  it("changes the active agent while streaming using its directory's roles", async () => {
+    const { user } = await renderApp(makeSnapshot({ busy: true, sessions: [makeSession({ agent: "opencode-sidebar", location: { directory: "/work/project" } })] }), {
       "agents:list": { ok: true, agents: [makeAgent({ id: "opencode-sidebar" }), makeAgent({ id: "plan", name: "Plan" })] },
       "session:agent": { ok: true, snapshot: makeSnapshot({ sessions: [makeSession({ agent: "plan", location: { directory: "/work/project" } })] }) },
     })
@@ -601,11 +602,11 @@ describe("sidepanel/App", () => {
     expect(screen.getByRole("button", { name: /OpenCode agent: Plan/ })).toBeInTheDocument()
   })
 
-  it("anexa a aba atual ao grupo", async () => {
-    const { user } = await renderApp(makeSnapshot())
+  it("attaches the current tab to the explicit session while streaming", async () => {
+    const { user } = await renderApp(makeSnapshot({ busy: true }))
 
     await user.click(screen.getByRole("button", { name: "Connect current tab" }))
-    expect(sent("tabs:attach-current")).toEqual({ type: "tabs:attach-current" })
+    expect(sent("tabs:attach-current")).toEqual({ type: "tabs:attach-current", sessionID: "ses_test" })
   })
 
   it("mostra toast quando a troca de modelo falha", async () => {

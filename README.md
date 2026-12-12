@@ -1,10 +1,65 @@
 # OpenCode Sidebar
 
-A browser side panel for OpenCode conversations and browser automation. Supports
-cross-project history, roles, models, editable drafts, attachments and a page SDK.
+A browser-native way to use OpenCode and give an agent access to the page you are
+currently viewing. OpenCode Sidebar brings the OpenCode conversation into a
+browser side panel and connects that conversation to the browser through the
+`browser_*` tools.
+
 The interface defaults to English; Simplified Chinese is selectable in Settings.
 
 [简体中文](README.zh-CN.md) · [Documentation](docs/index.md)
+
+## Why this exists
+
+OpenCode is powerful when it can understand the same page that you are looking
+at. OpenCode Sidebar closes that gap inside the browser.
+
+### 1. Use OpenCode directly in the browser
+
+The side panel is a practical browser workspace for OpenCode conversations. You
+can read and continue sessions, create a conversation, choose a role and model,
+edit a draft, attach files or images, and steer or stop a running response
+without leaving the page you are working on.
+
+### 2. Connect the current page to the agent
+
+Bind a conversation to the browser tabs you are working with. The agent can then
+read the current page, inspect its accessible structure and text, work with
+forms, navigate, use connected tabs and perform approved browser actions. Each
+conversation gets an isolated tab group, so the agent operates in the context
+you selected rather than across unrelated browser tabs.
+
+This makes the extension especially useful for:
+
+- **Page development and debugging:** ask the agent to inspect the page you are
+  building, check rendered text and controls, follow a user flow, fill forms,
+  verify focus and report what is actually visible in the browser.
+- **Browser automation:** turn a repeatable workflow into approved actions,
+  such as navigating, collecting information, testing a form or checking a
+  multi-step interaction.
+- **Contextual investigation:** keep the page, browser state and OpenCode
+  conversation together while researching documentation, reproducing a bug or
+  comparing pages.
+
+## Additional value
+
+Beyond the two core capabilities, OpenCode Sidebar provides:
+
+- **A continuous page-to-agent workflow.** The page SDK can probe availability,
+  list sessions for one project, append content to a draft or send a message
+  directly from a webpage. This lets a web application hand useful context to
+  the same OpenCode workflow without exposing the OpenCode server token.
+- **Conversation continuity.** Cross-project session history, recent-session
+  access, editable drafts, attachments and generation-time steering keep work
+  connected instead of forcing a new prompt for every browser action.
+- **Controlled browser access.** Browser tools are scoped to the conversation's
+  connected tabs. Navigation and page-changing actions follow configurable
+  permissions; read-only tools follow the extension's read policy. SDK listing
+  and writing require individual consent, and the relay listens only locally.
+- **A better feedback loop for agents.** The agent can observe the result of an
+  action in the real browser, reason about it, and continue from the updated
+  state. This is more useful for UI work than relying only on source files or
+  static assumptions.
 
 ## Choose your path
 
