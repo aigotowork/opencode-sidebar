@@ -35,8 +35,8 @@ jobs:
       - name: Checagem de tipos
         run: npm run typecheck
 
-      - name: Build da extensão
-        run: npm run build
+      - name: Build e empacotamento da extensão
+        run: npm run package
 
       - name: Verificar artefatos do build
         run: npm run check:release
