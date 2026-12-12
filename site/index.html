@@ -1,47 +1,234 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OpenCode Sidebar · 浏览器侧栏里的 OpenCode 工作区</title>
-<link rel="canonical" href="https://opencode-sidebar.aigotowork.work/">
-<meta property="og:title" content="OpenCode Sidebar · 网页在眼前，OpenCode 在旁边。">
-<meta property="og:type" content="website">
-<meta property="og:url" content="https://opencode-sidebar.aigotowork.work/">
-<meta property="og:image" content="https://opencode-sidebar.aigotowork.work/launch/social.png">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="description" content="在浏览器里继续 OpenCode 会话，关联指定标签页，按权限检查页面交互。">
-<link rel="icon" href="brand/logo/png/icon-32.png"><link rel="stylesheet" href="style.css"></head>
-<body><header><img width="212" height="34" src="brand/logo/wordmark-primary.svg" alt="OpenCode Sidebar">
-<nav><a href="#demo">界面示例</a><a href="docs/">文档</a><a href="https://github.com/aigotowork/opencode-sidebar/releases/download/v0.1.5/opencode-sidebar.zip">下载 ZIP ↓</a><a href="https://github.com/aigotowork/opencode-sidebar">GitHub ↗</a></nav></header>
-<main><div class="hero">
-<span class="label">CHROME / CHROMIUM 116+ · v0.1.5</span>
-<h1>OpenCode<br>Sidebar</h1><p class="lead">网页在眼前，OpenCode 在旁边。</p>
-<p>在侧栏继续项目会话，关联正在测试的标签页。想知道结账页能不能只用键盘操作？直接在旁边问。</p>
-<nav><a class="cta" href="docs/#install">查看安装步骤</a><a href="#film">看 30 秒短片 ↓</a></nav></div>
-<section id="demo" class="mint grid scene"><div><span class="label">01 / WORKSPACE</span><h2>从一个具体问题开始</h2>
-<nav aria-label="界面场景"><button data-shot="projects" aria-pressed="false">选项目</button><button data-shot="session" aria-pressed="true">继续会话</button><button data-shot="permission" aria-pressed="false">确认权限</button></nav>
-<div aria-live="polite"><h3 id="question">「帮我检查结账页的键盘导航。」</h3><p id="answer">把测试标签页关联到会话，再发送请求。关联本身不会读取页面，也不会替你发送消息。</p></div>
-<small>Storybook 示例数据 · 非实时操作</small></div>
-<img id="shot" src="capture/session.png" width="378" height="718" alt="结账页键盘导航的示例会话"></section>
-<section class="grid"><div><span class="label">02 / SETUP</span><h2>先配对，再连接页面</h2><p>准备 Chrome/Chromium 116+、Node.js 20+ 和支持 API v2 的 OpenCode。聊天使用 API，浏览器工具还需要安装插件并重启服务。</p><a href="docs/">打开快速入门 →</a></div>
-<div><span class="label">03 / PAGE SDK</span><h2>让网页把内容送进草稿</h2><p>网页集成可以请求列出项目会话、追加草稿或直接发送。每次都要单独确认，自动化权限不会代替这一步。</p><a href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/zh-CN/page-sdk.md">阅读 SDK 指南 ↗</a></div></section>
-<section class="dark" id="film"><span class="label">04 / BESIDE · 00:30</span><h2>从选中页面到核对结果</h2>
-<video controls playsinline preload="none" poster="assets/video/poster.png" src="assets/video/opencode-sidebar.mp4" aria-label="OpenCode Sidebar 中文短片，含画面文字及纯音乐"><track kind="captions" srclang="zh" label="简体中文" src="assets/video/zh.vtt"></video>
-<details><summary>文字版</summary>配对后打开项目会话，关联结账页，再询问能否用键盘操作。询问模式下，可以拒绝或仅允许这一次。回到网页核对结果。浏览器工具需要安装插件并重启服务。画面为 Storybook 示例，音轨为纯音乐。</details></section></main>
-<footer><span>OpenCode Sidebar · PolyForm Noncommercial 1.0.0</span><a href="https://github.com/aigotowork/opencode-sidebar/blob/main/NOTICE">许可说明 ↗</a></footer>
-<script>
-const scenes = {
-  projects:['回到上一次的项目','配对后打开项目抽屉，选择已有会话或新建会话。未发送的草稿可能随面板关闭丢失。','项目和会话抽屉'],
-  session:['「帮我检查结账页的键盘导航。」','把测试标签页关联到会话，再发送请求。关联本身不会读取页面，也不会替你发送消息。','结账页键盘导航的示例会话'],
-  permission:['这次，允许它移动焦点吗？','在询问模式下，检查来源和动作，再决定拒绝或仅允许一次。示例只检查输入框，不提交订单。','询问是否允许测试键盘焦点的权限卡']
-};
-const buttons = document.querySelectorAll('[data-shot]');
-for (const button of buttons) button.onclick = () => {
-  const key = button.dataset.shot;
-  for (const item of buttons) item.setAttribute('aria-pressed',String(item===button));
-  const [question,answer,alt]=scenes[key];
-  document.querySelector('#question').textContent=question;
-  document.querySelector('#answer').textContent=answer;
-  const image=document.querySelector('#shot');
-  image.alt=alt;
-  image.src=`capture/${key}.png`;
-};
-</script></body></html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OpenCode Sidebar · 浏览器侧栏里的 OpenCode</title>
+    <link rel="canonical" href="https://opencode-sidebar.aigotowork.work/" />
+    <meta
+      property="og:title"
+      content="OpenCode Sidebar · 网页在眼前，OpenCode 在旁边。"
+    />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:url"
+      content="https://opencode-sidebar.aigotowork.work/"
+    />
+    <meta
+      property="og:image"
+      content="https://opencode-sidebar.aigotowork.work/launch/social.png"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="description"
+      content="在 Chrome 侧栏继续 OpenCode 项目会话，关联标签页，授权 Agent 检查网页。"
+    />
+    <link rel="icon" href="brand/logo/png/icon-32.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <img
+        width="180"
+        height="29"
+        src="brand/logo/wordmark-primary.svg"
+        alt="OpenCode Sidebar"
+      />
+      <nav>
+        <a href="docs/">安装指南</a><a class="sdk" href="docs/#sdk">网页 SDK</a
+        ><a href="https://github.com/aigotowork/opencode-sidebar"
+          >GitHub
+          <svg aria-hidden="true">
+            <use href="brand/icons.svg#ArrowUpRight" /></svg
+        ></a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>OpenCode <span>Sidebar</span></h1>
+        <p>
+          在 Chrome 侧栏继续项目会话，<wbr />让 OpenCode 帮你检查眼前的网页。
+        </p>
+        <div class="actions">
+          <a
+            class="download"
+            href="https://github.com/aigotowork/opencode-sidebar/releases/download/v0.1.5/opencode-sidebar.zip"
+            ><svg aria-hidden="true">
+              <use href="brand/icons.svg#Download" /></svg
+            >下载扩展</a
+          >
+          <button id="film" aria-haspopup="dialog">
+            <svg aria-hidden="true">
+              <use href="brand/icons.svg#CirclePlay" /></svg
+            >看 30 秒演示
+          </button>
+        </div>
+        <small
+          >v0.1.5　·　Chrome / Chromium 116+　·　<a href="docs/#install"
+            >如何安装？</a
+          ></small
+        >
+      </div>
+      <figure id="demo">
+        <div class="scenes" role="group" aria-label="切换侧栏示例">
+          <button data-shot="projects" aria-pressed="false">
+            <svg aria-hidden="true">
+              <use href="brand/icons.svg#FolderOpen" /></svg
+            >选择项目
+          </button>
+          <button data-shot="session" aria-pressed="true">
+            <svg aria-hidden="true">
+              <use href="brand/icons.svg#MessagesSquare" /></svg
+            >检查网页
+          </button>
+          <button data-shot="permission" aria-pressed="false">
+            <svg aria-hidden="true">
+              <use href="brand/icons.svg#ShieldCheck" /></svg
+            >确认权限
+          </button>
+        </div>
+        <div class="browser">
+          <div class="toolbar" aria-hidden="true">
+            <i></i><svg><use href="brand/icons.svg#ArrowLeft" /></svg
+            ><svg><use href="brand/icons.svg#ArrowRight" /></svg
+            ><svg><use href="brand/icons.svg#RotateCw" /></svg
+            ><span
+              ><svg><use href="brand/icons.svg#LockKeyhole" /></svg
+              >shop.example.com/checkout</span
+            ><img
+              src="brand/logo/png/icon-32.png"
+              width="16"
+              height="16"
+              alt=""
+            /><svg><use href="brand/icons.svg#PanelRight" /></svg>
+          </div>
+          <div class="checkout" aria-hidden="true" lang="en">
+            <div class="product">
+              <strong>Forma Audio</strong
+              ><img src="capture/headphones.jpg" alt="" /><b>Studio 01</b
+              ><span>Wireless headphones · Silver</span>
+            </div>
+            <div class="order">
+              <b>Checkout</b><span>Contact</span>
+              <div class="field">Email address</div>
+              <span>Delivery</span>
+              <div class="field">Full name</div>
+              <div class="field">Address</div>
+              <div class="total">Total <strong>$249.00</strong></div>
+              <div class="pay">Continue to payment</div>
+            </div>
+          </div>
+          <img
+            id="shot"
+            width="756"
+            height="1436"
+            src="capture/session.png"
+            alt="OpenCode 会话中对结账页邮箱标签的检查建议"
+          />
+        </div>
+        <figcaption>
+          <span id="caption" aria-live="polite"
+            >关联结账页后，询问邮箱输入框是否有可见标签。</span
+          ><small>Storybook 界面示例，非实时操作</small>
+        </figcaption>
+      </figure>
+      <section>
+        <h2>连接 OpenCode</h2>
+        <div>
+          <p>
+            准备 Node.js 20+ 和支持 API v2 的
+            OpenCode。配对后即可聊天；要检查网页，还需安装随包提供的插件并重启服务。
+          </p>
+          <a href="docs/">安装与配对 →</a>
+        </div>
+      </section>
+      <section>
+        <h2>网页访问与权限</h2>
+        <div>
+          <p>
+            关联标签页不会自动读取网页或发送消息。浏览器操作遵循你的权限设置，模型提供商可能远程处理内容。
+          </p>
+          <a href="docs/#test">试试第一次对话 →</a>
+        </div>
+      </section>
+      <section>
+        <h2>网页 SDK</h2>
+        <div>
+          <p>
+            让网站请求列出项目会话、追加草稿或发送消息。每次请求都需要你单独确认。
+          </p>
+          <a
+            href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/zh-CN/page-sdk.md"
+            >查看集成指南 ↗</a
+          >
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>OpenCode Sidebar</span
+      ><a href="https://github.com/aigotowork/opencode-sidebar/blob/main/NOTICE"
+        >PolyForm Noncommercial 1.0.0 · 许可说明</a
+      >
+    </footer>
+    <dialog aria-label="OpenCode Sidebar 演示">
+      <form method="dialog">
+        <span>30 秒演示 · 示例数据</span
+        ><button title="关闭" aria-label="关闭">
+          <svg aria-hidden="true"><use href="brand/icons.svg#X" /></svg>
+        </button>
+      </form>
+      <video
+        controls
+        playsinline
+        preload="none"
+        poster="assets/video/poster.png"
+        src="assets/video/opencode-sidebar.mp4"
+        aria-label="配对后关联结账页，在询问模式下确认键盘操作，再核对焦点变化。纯音乐。"
+      >
+        <track
+          kind="captions"
+          srclang="zh"
+          label="简体中文"
+          src="assets/video/zh.vtt"
+        />
+      </video>
+    </dialog>
+    <script>
+      const scenes = {
+        projects: [
+          "配对后，从项目列表打开上次的会话，或新建会话。",
+          "项目和会话列表",
+        ],
+        session: [
+          document.querySelector("#caption").textContent,
+          document.querySelector("#shot").alt,
+        ],
+        permission: [
+          "询问模式下，核对请求的操作，选择拒绝或仅允许一次。",
+          "测试键盘焦点前的授权提示",
+        ],
+      };
+      const buttons = document.querySelectorAll("[data-shot]");
+      for (const button of buttons)
+        button.onclick = () => {
+          const key = button.dataset.shot;
+          for (const item of buttons)
+            item.setAttribute("aria-pressed", String(item === button));
+          const [caption, alt] = scenes[key];
+          document.querySelector("#caption").textContent = caption;
+          const image = document.querySelector("#shot");
+          image.alt = alt;
+          image.src = `capture/${key}.png`;
+        };
+      const dialog = document.querySelector("dialog");
+      const video = dialog.querySelector("video");
+      document.querySelector("#film").onclick = () => {
+        dialog.showModal();
+        video.play().catch(() => {
+          /* Native controls remain available. */
+        });
+      };
+      dialog.onclose = () => video.pause();
+    </script>
+  </body>
+</html>
