@@ -18,9 +18,9 @@ function base({ size = 16, ...props }: IconProps) {
 
 export function Logo({ size = 16 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M5 7.5 10 12l-5 4.5" stroke="#d97757" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M12 17h7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+      <path fill="#102F2C" d="M36 2H29C13 2 2 15 2 32s11 30 27 30h7V47h-6c-8 0-13-6-13-15s5-15 13-15h6Z" />
+      <path fill="#00A982" d="M42 3C55 7 62 18 62 32S55 57 42 61Z" />
     </svg>
   )
 }

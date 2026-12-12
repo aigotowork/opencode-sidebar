@@ -7,7 +7,7 @@ browser side panel and connects that conversation to the browser through the
 
 The interface defaults to English; Simplified Chinese is selectable in Settings.
 
-[简体中文](README.zh-CN.md) · [Documentation](docs/index.md)
+[Website](https://opencode-sidebar.aigotowork.work/) · [简体中文](README.zh-CN.md) · [Documentation](docs/index.md)
 
 ## Why this exists
 

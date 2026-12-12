@@ -1,0 +1,14 @@
+:root {
+  --os-ink: #102F2C;
+  --os-paper: #F8F9F6;
+  --os-jade: #00A982;
+  --os-context: #0F766E;
+  --os-mint: #B8F3D8;
+  --os-muted: #535853;
+  --os-line: #CBD1CC;
+  --os-unit: 4px;
+  --os-radius: 8px;
+  --os-motion: 180ms;
+  --os-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+  --os-mono: ui-monospace, Menlo, Consolas, monospace;
+}

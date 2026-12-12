@@ -11,6 +11,7 @@ import { Chat } from "../sidepanel/Chat"
 import { ConnectionBanner } from "../sidepanel/ConnectionBanner"
 import { Onboarding } from "../sidepanel/Onboarding"
 import { PermissionCard } from "../components/PermissionCard"
+import { Logo } from "../components/icons"
 import { FormCard } from "../components/FormCard"
 import { Button, Dialog, IconButton } from "../components/ui"
 import { ConversationDraft, DraftFiles } from "../shared/draft"
@@ -167,6 +168,7 @@ function Workspace({ empty = false, drawer = false, create = false, approvals = 
   return <SidePanelShell>
     <header className="topbar" style={{ height: 44, minHeight: 44, display: "flex", alignItems: "center", gap: 8, padding: "0 10px", borderBottom: "1px solid var(--line)" }}>
       <IconButton title={pinned ? t("drawer.close") : t("drawer.open")} aria-label={t("drawer.title")} active={pinned} onClick={() => { setPinned(!pinned); setDrawerOpen(!pinned) }}><Menu size={16} /></IconButton>
+      <Logo size={15} />
       <strong style={{ fontSize: 12, flex: 1 }}>OpenCode Sidebar</strong>
       <span className="status" title={connection.phase} aria-label={connection.phase === "online" ? t("app.status.online") : t("app.status.offline")}><span className={`dot ${connection.phase === "online" ? "ok" : "warn"}`} /></span>
       <IconButton aria-label={t("session.new")} title={t("session.new")} onClick={() => setDialogOpen(true)}><Plus size={16} /></IconButton>

@@ -4,7 +4,7 @@ OpenCode Sidebar 让你直接在浏览器中使用 OpenCode，并把当前正在
 它通过浏览器侧栏承载 OpenCode 会话，再通过 `browser_*` 工具让 Agent 在你授权的范围内读取和操作浏览器。
 界面默认英文，可在设置中选择简体中文。
 
-[English](README.md)
+[官网](https://opencode-sidebar.aigotowork.work/) · [快速入门](https://opencode-sidebar.aigotowork.work/docs/) · [English](README.md)
 
 ## 我们为什么做这个项目
 

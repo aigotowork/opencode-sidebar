@@ -2,7 +2,7 @@ import { useState } from "react"
 import type { RelayState } from "../shared/types"
 import { describeRelay } from "../components/relayStatus"
 import { Copy } from "lucide-react"
-import { CheckIcon, RefreshIcon, TerminalIcon } from "../components/icons"
+import { CheckIcon, Logo, RefreshIcon } from "../components/icons"
 import { Button, IconButton, Input } from "../components/ui"
 import { useI18n } from "../shared/i18n/react"
 
@@ -35,7 +35,7 @@ export function Onboarding({ relay, error, busy, onPair, onReconnect }: Props) {
   return (
     <div className="onboarding">
       <div className="onboarding-title">
-        <TerminalIcon size={16} />
+        <Logo size={16} />
         <h1>{t("onboarding.title")}</h1>
       </div>
 

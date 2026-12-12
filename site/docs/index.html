@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenCode Sidebar · 快速入门</title>
+<link rel="canonical" href="https://opencode-sidebar.aigotowork.work/docs/">
+<link rel="icon" href="../brand/logo/png/icon-32.png"><link rel="stylesheet" href="../style.css"></head>
+<body><header><a href="../"><img src="../brand/logo/wordmark-primary.svg" alt="OpenCode Sidebar 官网"></a><nav><a href="#install">安装</a><a href="#test">首次使用</a><a href="#sdk">网页 SDK</a></nav></header>
+<main class="reading"><span class="label">GET STARTED / 0.1.4</span><h1 style="font-size:40px">把会话放到网页旁边</h1>
+<p>准备 Chrome/Chromium 116+、Node.js 20+、支持 API v2 的 OpenCode，并在 OpenCode 中配置模型和提供商。当前项目使用 PolyForm Noncommercial 1.0.0，使用前查阅 <a href="https://github.com/aigotowork/opencode-sidebar/blob/main/LICENSE">LICENSE</a> 和 <a href="https://github.com/aigotowork/opencode-sidebar/blob/main/NOTICE">NOTICE</a>。</p>
+<h2 id="install">安装发布包</h2><ol>
+<li><a href="https://github.com/aigotowork/opencode-sidebar/releases/download/v0.1.4/opencode-sidebar.zip">下载 opencode-sidebar.zip</a>，完整解压并保留目录。<a href="https://github.com/aigotowork/opencode-sidebar/releases">其他版本</a> 中自动生成的源码归档不能当成扩展加载。</li>
+<li>在 <code>chrome://extensions</code> 启用开发者模式，选择「加载已解压的扩展程序」，选包里的 <code>extension/</code>。从源码构建则选 <code>dist/</code>。</li>
+<li>在解压目录根部安装浏览器工具插件。重启服务前先结束进行中的工作。<pre>node scripts/install-plugin.mjs
+opencode service restart</pre></li>
+<li>点扩展图标打开面板。在终端运行 <code>opencode pair</code>，将生成的链接粘贴到面板完成配对。请勿向他人分享链接。</li></ol>
+<div class="grid"><div><h2 id="test">第一次对话</h2><p>选择或创建会话，选好角色和模型。默认英文，可在 Settings → Interface language 选择简体中文。</p><p>打开自己的测试页面，通过上下文入口关联该标签页，再发送：「请检查能否用 Tab 键依次到达邮箱和提交按钮，不要提交表单。」</p><p>关联本身不会读页面。阅读请求和权限提示，核对真实焦点变化。如果只想聊天，无须关联页面。</p></div><div><img src="../capture/pair.png" alt="本机 OpenCode 配对面板，示例数据"><small>Storybook 配对示例</small></div></div>
+<h2 id="sdk">网页 SDK 与权限</h2><p>网站集成可单独取 <code>opencode-sidebar-sdk.zip</code>，也可使用完整包的 <code>sdk/</code>。扩展需有站点访问权限。列出项目会话、追加草稿和直接发送分别确认；追加保留原草稿，直接发送仅提交此次提供的内容。</p>
+<p>会话使用独立的标签组。浏览器动作遵循自动化配置，读取另有策略。Relay 仅监听本机，模型提供商可能远程处理内容。</p>
+<h2>遇到问题</h2><details><summary>聊天可用，浏览器工具不可用</summary>检查插件安装位置、服务重启和设置里的 relay，再核对当前会话关联的标签页。</details>
+<details><summary>无法配对或更新后连接失效</summary>检查本机服务，生成新的配对链接。升级扩展后重新加载扩展、安装对应插件并重启服务。</details>
+<p><a href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/zh-CN/page-sdk.md">中文 SDK 指南</a> · <a href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/user-guide.md">English guide</a> · <a href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/zh-CN/development.md">源码构建</a> · <a href="https://github.com/aigotowork/opencode-sidebar/blob/main/docs/zh-CN/architecture.md">架构</a></p></main></body></html>
