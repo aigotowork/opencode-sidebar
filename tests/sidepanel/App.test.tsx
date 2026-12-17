@@ -276,7 +276,7 @@ describe("sidepanel/App", () => {
   })
 
   it("renderiza chat com mensagens, raciocínio e tools", async () => {
-    await renderApp(
+    const { user } = await renderApp(
       makeSnapshot({
         messages: [
           { kind: "user", id: "u1", text: "olá agente", time: 1 },
@@ -291,7 +291,10 @@ describe("sidepanel/App", () => {
     )
 
     expect(screen.getByText("olá agente")).toBeInTheDocument()
-    expect(screen.getByText("Reasoning")).toBeInTheDocument()
+    const reasoningBtn = screen.getByRole("button", { name: "Reasoning" })
+    expect(reasoningBtn).toBeInTheDocument()
+    expect(screen.queryByText("pensei muito")).not.toBeInTheDocument()
+    await user.click(reasoningBtn)
     expect(screen.getByText("pensei muito")).toBeInTheDocument()
     expect(screen.getByText("Navigate")).toBeInTheDocument()
     expect(screen.getByText("https://example.com")).toBeInTheDocument()

@@ -3,6 +3,7 @@ import { Wrench } from "lucide-react"
 import type { FormAnswer, FormInfo, ToolCallView } from "../shared/types"
 import type { Translate } from "../shared/i18n"
 import { FormCard } from "../components/FormCard"
+import { MediaViewer, type MediaViewerTarget } from "../components/MediaViewer"
 import { BrowserIcon, CheckIcon, ChevronIcon, QuestionIcon, TerminalIcon, XIcon } from "../components/icons"
 import { normalizeToolName } from "./toolNames"
 import type { Catalog } from "../shared/i18n"
@@ -345,19 +346,45 @@ function ToolHead({
 
 export function ToolBody({ tool }: { tool: ToolCallView }) {
   const { t } = useI18n()
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const visibleImages = tool.images?.slice(0, 3) ?? []
+  const galleryItems: MediaViewerTarget[] = visibleImages.map((image) => ({
+    kind: "image",
+    src: `data:${image.mime};base64,${image.data}`,
+    alt: image.name,
+    title: image.name,
+  }))
   return (
     <>
-      {tool.images?.length ? (
+      {visibleImages.length ? (
         <div className="tool-images">
-          {tool.images.slice(0, 3).map((image, index) => (
-            <img
-              key={`${image.name}-${index}`}
-              src={`data:${image.mime};base64,${image.data}`}
-              alt={image.name}
-              loading="lazy"
-            />
-          ))}
+          {visibleImages.map((image, index) => {
+            const src = `data:${image.mime};base64,${image.data}`
+            return (
+              <button
+                key={`${image.name}-${index}`}
+                type="button"
+                className="tool-image-trigger"
+                onClick={() => setPreviewIndex(index)}
+                aria-label={`${t("media.expand")}: ${image.name}`}
+              >
+                <img
+                  src={src}
+                  alt={image.name}
+                  loading="lazy"
+                />
+              </button>
+            )
+          })}
         </div>
+      ) : null}
+
+      {previewIndex !== null && galleryItems.length ? (
+        <MediaViewer
+          items={galleryItems}
+          initialIndex={previewIndex}
+          onClose={() => setPreviewIndex(null)}
+        />
       ) : null}
 
       {tool.input && Object.keys(tool.input).length > 0 ? (

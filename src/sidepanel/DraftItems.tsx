@@ -1,6 +1,8 @@
+import { useState } from "react"
 import { useI18n } from "../shared/i18n/react"
 import { isPromptImage, type DraftItem, type MessageAttachment } from "../shared/draft"
 import { XIcon } from "../components/icons"
+import { MediaViewer } from "../components/MediaViewer"
 
 interface Props {
   items: readonly DraftItem[]
@@ -39,10 +41,27 @@ export function DraftItems({ items, onRemove, onComment }: Props) {
 
 export function Attachment({ name, image }: MessageAttachment) {
   const { t } = useI18n()
+  const [expanded, setExpanded] = useState(false)
+  const label = name ?? t("composer.image")
   return (
     <span className="message-attachment">
-      {image ? <img src={image} alt={name ?? t("composer.image")} loading="lazy" /> : null}
+      {image ? (
+        <button
+          type="button"
+          className="attachment-image-trigger"
+          onClick={() => setExpanded(true)}
+          aria-label={`${t("media.expand")}: ${label}`}
+        >
+          <img src={image} alt={label} loading="lazy" />
+        </button>
+      ) : null}
       <span title={name}>{name ?? t("composer.attachment")}</span>
+      {expanded && image ? (
+        <MediaViewer
+          target={{ kind: "image", src: image, alt: label, title: name }}
+          onClose={() => setExpanded(false)}
+        />
+      ) : null}
     </span>
   )
 }

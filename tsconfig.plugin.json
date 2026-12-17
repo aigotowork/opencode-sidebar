@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["plugin/**/*.ts", "src/types/bun-plugin.d.ts"]
+}

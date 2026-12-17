@@ -17,7 +17,7 @@ npm run check:release
 ```
 
 语句、分支、函数、行覆盖率均需达到 80%。Vitest 使用 jsdom、Testing Library 和 Chrome
-mock。类型检查覆盖 `src/`，插件行为由 `tests/plugin/` 验证。
+mock。类型检查覆盖 `src/` 与 `plugin/`（`tsconfig.plugin.json`），插件行为由 `tests/plugin/` 验证。
 
 五份 Vite 配置分别构建 UI、后台、内容脚本、offscreen 和 ESM SDK。UI 构建清空 `dist/`，
 后续构建保留目录。扩展静态资源来自 `public/`，不会复制进 SDK。

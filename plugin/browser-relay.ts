@@ -129,7 +129,7 @@ function agentMarkdown(): string {
     return readFileSync(template, "utf8")
   } catch {
     throw new Error(
-      `Template do agente não encontrado em ${template}. Rode \`npm run install:plugin\`.`,
+      `Agent template not found at ${template}. Run \`npm run install:plugin\`.`,
     )
   }
 }
@@ -477,7 +477,7 @@ function dispatch(
     const timer = setTimeout(() => {
       relay().pending.delete(id)
       send(socket, { type: "cancel", id })
-      reject(new Error(`A extensão não respondeu em ${CALL_TIMEOUT_MS / 1000}s.`))
+      reject(new Error(`The extension did not respond within ${CALL_TIMEOUT_MS / 1000}s.`))
     }, CALL_TIMEOUT_MS)
 
     relay().pending.set(id, { socket, resolve, reject, timer, progress })
@@ -1280,7 +1280,7 @@ export default {
       for (const [id, item] of current.pending) {
         clearTimeout(item.timer)
         current.pending.delete(id)
-        item.reject(new Error("O plugin do OpenCode foi encerrado."))
+        item.reject(new Error("The OpenCode plugin was shut down."))
       }
       // A última instância a sair para o servidor, mesmo que outra o tenha criado.
       if (current.server) {

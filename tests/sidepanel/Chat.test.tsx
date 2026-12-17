@@ -348,4 +348,73 @@ describe("sidepanel/Chat", () => {
     )
     expect(screen.getAllByText("Escopo da limpeza")).toHaveLength(1)
   })
+
+  it("agrupa múltiplos blocos de raciocínio do mesmo run em uma linha e abre o modal", async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+    const messages: ChatMessage[] = [
+      userMessage("investigue"),
+      makeMessage({
+        id: "a1",
+        text: "",
+        reasoning: "primeiro raciocínio",
+        tools: [{ id: "t1", name: "navigate", status: "ok" }],
+      }),
+      makeMessage({
+        id: "a2",
+        text: "",
+        reasoning: "segundo raciocínio",
+        tools: [{ id: "t2", name: "read_page", status: "ok" }],
+      }),
+      makeMessage({
+        id: "a3",
+        text: "resposta concluída",
+        reasoning: "terceiro raciocínio",
+      }),
+    ]
+    const { container } = render(<Chat messages={messages} busy={false} onSuggestion={vi.fn()} />)
+
+    expect(container.querySelectorAll("details.reasoning")).toHaveLength(0)
+    expect(container.querySelectorAll(".msg-assistant")).toHaveLength(1)
+
+    const trigger = screen.getByRole("button", { name: /Reasoning · 3 steps/ })
+    expect(trigger).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /2 tools/ })).toBeInTheDocument()
+
+    await user.click(trigger)
+    const dialog = screen.getByRole("dialog", { name: "Reasoning in this run" })
+    expect(dialog).toBeInTheDocument()
+    expect(screen.getByText("Step 1")).toBeInTheDocument()
+    expect(screen.getByText("primeiro raciocínio")).toBeInTheDocument()
+    expect(screen.getByText("Step 2")).toBeInTheDocument()
+    expect(screen.getByText("segundo raciocínio")).toBeInTheDocument()
+    expect(screen.getByText("Step 3")).toBeInTheDocument()
+    expect(screen.getByText("terceiro raciocínio")).toBeInTheDocument()
+
+    const copyButtons = screen.getAllByRole("button", { name: "Copy source" })
+    await user.click(copyButtons[0])
+    expect(writeText).toHaveBeenCalledWith("primeiro raciocínio")
+
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog", { name: "Reasoning in this run" })).not.toBeInTheDocument()
+  })
+
+  it("mantém raciocínio individual no modo rows", () => {
+    const { container } = render(
+      <Chat
+        messages={[
+          makeMessage({ id: "a1", reasoning: "passo 1", text: "" }),
+          makeMessage({ id: "a2", reasoning: "passo 2", text: "fim" }),
+        ]}
+        busy={false}
+        onSuggestion={vi.fn()}
+        toolDisplay="rows"
+      />,
+    )
+    expect(container.querySelectorAll("details.reasoning")).toHaveLength(2)
+  })
 })

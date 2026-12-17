@@ -18,7 +18,8 @@ npm run check:release
 
 Coverage must reach 80% for statements, branches, functions and lines. Vitest
 uses jsdom, Testing Library and Chrome mocks in `tests/helpers/`. Typechecking
-covers `src/`; plugin behavior is covered by `tests/plugin/`.
+covers `src/` and `plugin/` (`tsconfig.plugin.json`); plugin behavior is also
+verified by `tests/plugin/`.
 
 Five Vite configurations build the UI, background worker, content script,
 offscreen document and standalone ESM SDK. The UI build cleans `dist/`; later

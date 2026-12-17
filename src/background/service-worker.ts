@@ -1,11 +1,24 @@
 import { Cdp } from "./cdp";
+import {
+  classifyFailure,
+  connectionFailureOf,
+  freshConnection,
+  isConnectionFailure,
+  nextRetryDelay,
+  transitionConnection,
+} from "./connectionPolicy";
+import {
+  contentText,
+  ensureAssistant,
+  ensureTool,
+  findTool,
+} from "./messageStore";
 import { DraftMenu } from "./draftMenu";
 import { PageSubmissions, ProjectScope } from "./pageSubmissions";
 import { PAGE_REQUEST, PageProtocolError } from "../shared/pageProtocol";
 import {
   formatOpencodeError,
   OpencodeClient,
-  OpencodeError,
 } from "./opencode/client";
 import { messageUsage } from "./opencode/usage";
 import { ConversationMapper } from "./opencode/conversation";
@@ -42,9 +55,6 @@ import type {
   AgentInfo,
   AppSnapshot,
   CommandInfo,
-  ChatMessage,
-  ConnectionFailure,
-  ConnectionPhase,
   ConnectionState,
   FormAnswer,
   ImagePayload,
@@ -53,7 +63,6 @@ import type {
   OpencodeConfig,
   RelayState,
   SessionInfo,
-  ToolCallView,
 } from "../shared/types";
 
 const ACTIVE_SESSION_KEY = "ui.activeSession";
@@ -275,55 +284,10 @@ function errorMessage(error: unknown): string {
 }
 
 function setConnection(patch: Partial<ConnectionState>): void {
-  const previous = connection;
-  const next = { ...connection, ...patch };
-  if (patch.phase === "online" && previous.phase !== "online") {
-    next.lastOnlineAt = Date.now();
-    next.offlineSince = null;
-  }
-  if (patch.phase === "offline" && previous.phase !== "offline") {
-    next.offlineSince = Date.now();
-  }
-  if (patch.phase !== undefined && patch.phase !== "offline") {
-    next.offlineSince = null;
-  }
+  const { next, visibleChange } = transitionConnection(connection, patch);
   connection = next;
-  const visible =
-    next.phase !== previous.phase ||
-    next.failure !== previous.failure ||
-    next.detail !== previous.detail;
-  if (visible) broadcastNow();
+  if (visibleChange) broadcastNow();
   else scheduleBroadcast();
-}
-
-function classifyFailure(error: unknown): ConnectionFailure {
-  if (error instanceof OpencodeError) {
-    if (error.timedOut) return "timeout";
-    if (error.status === 401 || error.status === 403) return "unauthorized";
-    if (error.status !== undefined) return "server_error";
-  }
-  return "unreachable";
-}
-
-/**
- * Só devolve causa quando a falha é do canal (não do provedor). A UI usa isso
- * para não repetir no toast o que o banner persistente já explica.
- */
-function connectionFailureOf(error: unknown): ConnectionFailure | undefined {
-  if (!(error instanceof OpencodeError)) return undefined;
-  if (error.timedOut) return "timeout";
-  if (error.status === 401 || error.status === 403) return "unauthorized";
-  if (error.status !== undefined) return undefined;
-  return "unreachable";
-}
-
-function nextRetryDelay(
-  attempts: number,
-  failure: ConnectionFailure | null,
-): number {
-  if (failure === "unauthorized") return 60_000;
-  const exponent = Math.min(Math.max(attempts - 1, 0), 4);
-  return Math.min(2_000 * 2 ** exponent, 30_000);
 }
 
 function resetStreaming(): void {
@@ -355,17 +319,6 @@ function markRunInterrupted(state: SessionState, sessionID: string): void {
     t("background.streamDropped");
   message.streaming = false;
   notifySession(sessionID);
-}
-
-function freshConnection(phase: ConnectionPhase): ConnectionState {
-  return {
-    phase,
-    failure: null,
-    detail: null,
-    attempts: 0,
-    lastOnlineAt: null,
-    offlineSince: phase === "offline" ? Date.now() : null,
-  };
 }
 
 async function handleUi(request: UiRequest): Promise<UiResponse> {
@@ -981,14 +934,6 @@ async function switchAgent(id: string, agent: string): Promise<void> {
   notifySession(id);
 }
 
-function isConnectionFailure(failure: ConnectionFailure): boolean {
-  return (
-    failure === "unreachable" ||
-    failure === "timeout" ||
-    failure === "unauthorized"
-  );
-}
-
 /** Sessão alvo de um pedido da UI, criando a primeira quando não há nenhuma. */
 async function targetSession(sessionID?: string): Promise<string> {
   if (sessionID) {
@@ -1428,7 +1373,7 @@ function onOpencodeEvent(event: import("../shared/protocol").OpencodeEvent): voi
       break;
     }
     case "session.tool.success": {
-      const tool = ensureTool(state, event.data.id, event.data.assistantMessageID);
+      const tool = ensureTool(state, event.data.id, event.data.assistantMessageID, toolNames, toolImages);
       if (tool) {
         tool.status = "ok";
         tool.output = contentText(event.data.content);
@@ -1440,7 +1385,7 @@ function onOpencodeEvent(event: import("../shared/protocol").OpencodeEvent): voi
       break;
     }
     case "session.tool.failed": {
-      const tool = ensureTool(state, event.data.id, event.data.assistantMessageID);
+      const tool = ensureTool(state, event.data.id, event.data.assistantMessageID, toolNames, toolImages);
       if (tool) {
         tool.status = "error";
         tool.output =
@@ -1555,78 +1500,6 @@ function markSessionError(
   message.streaming = false;
   if (sessionID !== activeSessionID) markUnread(sessionID);
   notifySession(sessionID);
-}
-
-function ensureAssistant(
-  state: SessionState,
-  id: string,
-): Extract<ChatMessage, { kind: "assistant" }> {
-  const existing = state.messages.find(
-    (message): message is Extract<ChatMessage, { kind: "assistant" }> =>
-      message.kind === "assistant" && message.id === id,
-  );
-  if (existing) return existing;
-  const created: Extract<ChatMessage, { kind: "assistant" }> = {
-    kind: "assistant",
-    id,
-    text: "",
-    reasoning: "",
-    tools: [],
-    time: Date.now(),
-    streaming: true,
-  };
-  // Só uma mensagem pode estar em produção por vez; passos anteriores já
-  // terminaram mesmo que o run continue.
-  for (const message of state.messages) {
-    if (message.kind === "assistant") message.streaming = false;
-  }
-  state.messages.push(created);
-  return created;
-}
-
-function findTool(state: SessionState, id: string): ToolCallView | undefined {
-  for (const message of state.messages) {
-    if (message.kind !== "assistant") continue;
-    const tool = message.tools.find((item) => item.id === id);
-    if (tool) return tool;
-  }
-  return undefined;
-}
-
-function ensureTool(
-  state: SessionState,
-  id: string,
-  assistantID?: string,
-): ToolCallView | undefined {
-  const existing = findTool(state, id);
-  if (existing) return existing;
-  const message = assistantID
-    ? ensureAssistant(state, assistantID)
-    : [...state.messages].reverse().find((item) => item.kind === "assistant");
-  if (!message || message.kind !== "assistant") return undefined;
-  const tool: ToolCallView = {
-    id,
-    name: toolNames.get(id) ?? "tool",
-    status: "running",
-    images: toolImages.get(id),
-    startedAt: Date.now(),
-  };
-  message.tools.push(tool);
-  return tool;
-}
-
-function contentText(content: unknown): string | undefined {
-  if (!Array.isArray(content)) return undefined;
-  const text = content
-    .map((entry) => {
-      const value = entry as Record<string, unknown>;
-      return value.type === "text" && typeof value.text === "string"
-        ? value.text
-        : "";
-    })
-    .filter(Boolean)
-    .join("\n");
-  return text || undefined;
 }
 
 /** Abas que pediram `prefers-reduced-motion` ao content script. */

@@ -36,6 +36,15 @@ server's execution timing. You can also connect or remove browser tabs while
 generation continues. Connecting a tab adds it to the conversation's browser
 context; it does not automatically read the page or send a new message.
 
+In grouped display mode (default), multiple reasoning blocks in a single
+assistant run collapse into one summary pill beside the tool run summary; click
+it to inspect each reasoning step in a modal. Markdown replies render fenced
+code blocks with a language label and one-click copy, and render `mermaid`
+blocks as interactive SVG diagrams (debounced while streaming) with source
+toggle, copy, zoom/pan lightbox and SVG download. Referenced images in Markdown,
+user attachments and tool screenshots open in the zoomable lightbox viewer, with
+prev/next gallery navigation when multiple images appear together.
+
 Page append preserves your draft; direct send submits only supplied content.
 Draft edits remain in panel memory and can be lost when the panel closes.
 

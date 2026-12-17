@@ -249,8 +249,8 @@ export const computerTools: ToolMap = {
         const ref = typeof args.ref === "string" ? args.ref : undefined
         if (ref && !isMainFrameRef(ref)) {
           const result = await hoverRef(tabId, ref)
-          if (!result.ok) throw new Error(result.error ?? "Falha no hover.")
-          return { content: `Hover em ${ref} (iframe, via eventos de DOM).` }
+          if (!result.ok) throw new Error(result.error ?? "Hover failed.")
+          return { content: `Hovered ${ref} (iframe, via DOM events).` }
         }
         const point = await pointFor(args, ctx, tabId)
         await ctx.cursor(tabId, point.x, point.y)
@@ -259,15 +259,15 @@ export const computerTools: ToolMap = {
         } catch (error) {
           if (!ref) throw error
           const fallback = await hoverRef(tabId, ref)
-          if (!fallback.ok) throw new Error(fallback.error ?? "Falha no hover (DevTools aberto?).", { cause: error })
+          if (!fallback.ok) throw new Error(fallback.error ?? "Hover failed (DevTools open?).", { cause: error })
         }
-        return { content: `Hover em (${Math.round(point.x)}, ${Math.round(point.y)}).` }
+        return { content: `Hovered (${Math.round(point.x)}, ${Math.round(point.y)}).` }
       })
     }
 
     if (action === "type") {
       const text = typeof args.text === "string" ? args.text : ""
-      if (!text) throw new Error("Informe `text`.")
+      if (!text) throw new Error("Provide `text`.")
       await ctx.indicator(tabId, "Typing", true)
       try {
         if (typeof args.ref === "string") {

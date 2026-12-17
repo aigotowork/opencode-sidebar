@@ -1,22 +1,18 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowDown } from "lucide-react"
-import type { ChatMessage, FormAnswer, FormInfo, ToolCallView } from "../shared/types"
+import type { ChatMessage, FormAnswer, FormInfo } from "../shared/types"
 import { Markdown } from "../components/Markdown"
 import { PendingFormCard, ToolCard, ToolRunSummary, questionToolID } from "./ToolCard"
 import { Logo } from "../components/icons"
 import { activityText } from "./toolActivity"
 import { normalizeToolName } from "./toolNames"
 import { ToolsModal } from "./ToolsModal"
+import { ReasoningModal, ReasoningRunSummary } from "./ReasoningModal"
+import { collectAssistantRuns, runStartIndex } from "./runActivity"
 import { useI18n } from "../shared/i18n/react"
 import { Attachment } from "./DraftItems"
 
 export type ToolDisplay = "grouped" | "rows" | "full" | "hidden"
-
-interface HiddenRun {
-  texts: string[]
-  errors: string[]
-  questions: ToolCallView[]
-}
 
 interface Props {
   messages: ChatMessage[]
@@ -26,34 +22,14 @@ interface Props {
   busyFormID?: string | null
   onFormSubmit?: (form: FormInfo, answer: FormAnswer) => void
   onFormCancel?: (form: FormInfo) => void
-  /** Agrupadas no modal (padrão), linhas compactas ou cards completos. */
+  /** Grouped in modals (default), compact rows, full cards, or hidden. */
   toolDisplay?: ToolDisplay
-}
-
-
-
-/** Índice da primeira mensagem de assistente do run que contém `index`. */function runStartIndex(messages: ChatMessage[], index: number): number {
-  let start = index
-  while (start > 0 && messages[start - 1].kind === "assistant") start -= 1
-  return start
-}
-
-/** Todas as tools (sem `question`) de cada run, indexadas pelo início dele. */
-function collectRunTools(messages: ChatMessage[]): Map<number, ToolCallView[]> {
-  const runs = new Map<number, ToolCallView[]>()
-  messages.forEach((message, index) => {
-    if (message.kind === "user") return
-    const start = runStartIndex(messages, index)
-    const list = runs.get(start) ?? []
-    list.push(...message.tools.filter((tool) => tool.name !== "question"))
-    runs.set(start, list)
-  })
-  return runs
 }
 
 export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCancel, toolDisplay = "grouped" }: Props) {
   const { t, locale } = useI18n()
-  const [openRunID, setOpenRunID] = useState<string | null>(null)
+  const [openToolRunID, setOpenToolRunID] = useState<string | null>(null)
+  const [openReasoningRunID, setOpenReasoningRunID] = useState<string | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(true)
@@ -92,35 +68,24 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
     observer.observe(viewport)
     return () => observer.disconnect()
   }, [])
+
   const hidden = toolDisplay === "hidden"
+  const grouped = toolDisplay === "grouped"
   const activity = hidden ? activityText(messages, locale) : t("app.waiting")
   let streamingIndex = -1
   messages.forEach((message, index) => {
     if (message.kind === "assistant" && message.streaming) streamingIndex = index
   })
-  const runTools = collectRunTools(messages)
-  const hiddenRuns = new Map<number, HiddenRun>()
-  if (hidden) {
-    messages.forEach((message, index) => {
-      if (message.kind === "user") return
-      const start = runStartIndex(messages, index)
-      const run = hiddenRuns.get(start) ?? {
-        texts: [],
-        errors: [],
-        questions: [],
-      }
-      if (message.text.trim()) run.texts.push(message.text)
-      if (message.error) run.errors.push(message.error)
-      for (const tool of message.tools) {
-      if (normalizeToolName(tool.name) === "question") run.questions.push(tool)
-      }
-      hiddenRuns.set(start, run)
-    })
-  }
-  const openStart = openRunID
-    ? messages.findIndex((message) => message.id === openRunID)
+
+  const runs = collectAssistantRuns(messages)
+  const openToolStart = openToolRunID
+    ? messages.findIndex((message) => message.id === openToolRunID)
     : -1
-  const openTools = openStart >= 0 ? runTools.get(openStart) ?? [] : []
+  const openTools = openToolStart >= 0 ? runs.get(openToolStart)?.tools ?? [] : []
+  const openReasoningStart = openReasoningRunID
+    ? messages.findIndex((message) => message.id === openReasoningRunID)
+    : -1
+  const openReasonings = openReasoningStart >= 0 ? runs.get(openReasoningStart)?.reasonings ?? [] : []
 
   const matchedToolIDs = new Set(
     messages.flatMap((message) =>
@@ -129,8 +94,6 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
         : [],
     ),
   )
-  // Forms que não têm um card de tool `question` visível (ex.: elicitation de
-  // MCP) precisam de um lugar para serem respondidos, senão a sessão trava.
   const orphanForms = (forms ?? []).filter((form) => {
     const id = questionToolID(form)
     return !id || !matchedToolIDs.has(id)
@@ -151,24 +114,21 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
             return (
               <div className="msg msg-user" key={message.id}>
                 {message.text}
-                {message.attachments?.map((attachment, index) => (
-                  <Attachment key={index} {...attachment} />
+                {message.attachments?.map((attachment, attachmentIndex) => (
+                  <Attachment key={attachmentIndex} {...attachment} />
                 ))}
               </div>
             )
           }
 
           const start = runStartIndex(messages, index)
+          const run = runs.get(start)
           const runEnds =
             index === messages.length - 1 || messages[index + 1].kind === "user"
 
           if (hidden) {
             if (!runEnds) return null
-            const run = hiddenRuns.get(start)
-            if (
-              !run ||
-              (!run.texts.length && !run.errors.length && !run.questions.length)
-            ) {
+            if (!run || !run.hasHiddenModeContent) {
               return null
             }
             return (
@@ -202,28 +162,31 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
             )
           }
 
-          const tools = runTools.get(start) ?? []
-          const inlineTools =
-            toolDisplay === "grouped"
-              ? message.tools.filter(
-                  (tool) =>
-                    normalizeToolName(tool.name) === "question" ||
-                    tool.status === "running",
-                )
-              : message.tools
-          const showGroupedTools =
-            toolDisplay === "grouped" && runEnds && tools.length > 0
+          const tools = run?.tools ?? []
+          const reasonings = run?.reasonings ?? []
+          const inlineTools = grouped
+            ? message.tools.filter(
+                (tool) =>
+                  normalizeToolName(tool.name) === "question" ||
+                  tool.status === "running",
+              )
+            : message.tools
+          const showGroupedTools = grouped && runEnds && tools.length > 0
+          const showGroupedReasoning = grouped && runEnds && reasonings.length > 0
+          const showSingleToolCard =
+            showGroupedTools &&
+            tools.length === 1 &&
+            !inlineTools.some((tool) => tool.id === tools[0].id)
+          const showToolSummary = showGroupedTools && tools.length > 1
           const hasVisibleContent = Boolean(
             message.text ||
-              message.reasoning ||
+              (!grouped && message.reasoning) ||
               message.error ||
               message.streaming ||
               inlineTools.length,
           )
 
-          // Passos vazios (ou só com tools já concluídas no modo agrupado) não
-          // têm o que mostrar; o resumo das tools aparece no fim do run.
-          if (!hasVisibleContent && !showGroupedTools) return null
+          if (!hasVisibleContent && !showGroupedTools && !showGroupedReasoning) return null
 
           return (
             <div className="msg msg-assistant" key={message.id}>
@@ -236,13 +199,13 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
                   </span>
                 </div>
               ) : null}
-              {message.reasoning ? (
+              {!grouped && message.reasoning ? (
                 <details className="reasoning">
                   <summary>{t("chat.reasoning")}</summary>
                   <div>{message.reasoning}</div>
                 </details>
               ) : null}
-              {message.text ? <Markdown text={message.text} /> : null}
+              {message.text ? <Markdown text={message.text} streaming={message.streaming} /> : null}
               {inlineTools.map((tool) => (
                 <ToolCard
                   key={tool.id}
@@ -255,24 +218,32 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
                 />
               ))}
               {message.error ? <div className="error-banner">{message.error}</div> : null}
-              {showGroupedTools ? (
-                tools.length === 1 ? (
-                  inlineTools.some((tool) => tool.id === tools[0].id) ? null : (
-                    <ToolCard
-                      tool={tools[0]}
-                      forms={forms}
-                      busyFormID={busyFormID}
-                      onFormSubmit={onFormSubmit}
-                      onFormCancel={onFormCancel}
-                      detailed={false}
+              {showSingleToolCard ? (
+                <ToolCard
+                  tool={tools[0]}
+                  forms={forms}
+                  busyFormID={busyFormID}
+                  onFormSubmit={onFormSubmit}
+                  onFormCancel={onFormCancel}
+                  detailed={false}
+                />
+              ) : null}
+              {showGroupedReasoning || showToolSummary ? (
+                <div className="run-summary-bar">
+                  {showGroupedReasoning ? (
+                    <ReasoningRunSummary
+                      steps={reasonings}
+                      streaming={run?.hasStreamingReasoning}
+                      onOpen={() => setOpenReasoningRunID(messages[start].id)}
                     />
-                  )
-                ) : tools.length > 1 ? (
-                  <ToolRunSummary
-                    tools={tools}
-                    onOpen={() => setOpenRunID(messages[start].id)}
-                  />
-                ) : null
+                  ) : null}
+                  {showToolSummary ? (
+                    <ToolRunSummary
+                      tools={tools}
+                      onOpen={() => setOpenToolRunID(messages[start].id)}
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </div>
           )
@@ -297,11 +268,18 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
       </div>
       {showLatest ? <button className="chat-latest" onClick={followLatest} title={t("chat.latest")} aria-label={t("chat.latest")}><ArrowDown size={16} /></button> : null}
       </div>
-      {!hidden && openRunID && openTools.length ? (
+      {!hidden && openToolRunID && openTools.length ? (
         <ToolsModal
           tools={openTools}
           title={t("tool.modalTitle")}
-          onClose={() => setOpenRunID(null)}
+          onClose={() => setOpenToolRunID(null)}
+        />
+      ) : null}
+      {!hidden && openReasoningRunID && openReasonings.length ? (
+        <ReasoningModal
+          steps={openReasonings}
+          title={t("chat.reasoningModalTitle")}
+          onClose={() => setOpenReasoningRunID(null)}
         />
       ) : null}
     </>

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from "react"
-import type { AppSnapshot, ConnectionState, ModelRef, OpencodeConfig, PermissionMode } from "../shared/types"
+import type { AppSnapshot, ModelRef, OpencodeConfig, PermissionMode } from "../shared/types"
 import { ModelPicker } from "../sidepanel/ModelPicker"
 import { request } from "../sidepanel/api"
-import { RefreshIcon, TerminalIcon } from "../components/icons"
+import { TerminalIcon } from "../components/icons"
 import { Button, Input, Select } from "../components/ui"
-import { describeRelay } from "../components/relayStatus"
 import { useI18n } from "../shared/i18n/react"
 import { applyLocalePreference, loadLocale, watchLocalePreference } from "../shared/i18n/runtime"
 import {
@@ -13,95 +12,14 @@ import {
   getLocalePreference,
   setPermissionLists,
 } from "../shared/storage"
-import type { LocalePreference, Translate } from "../shared/i18n"
-
-function describeConnection(connection: ConnectionState, t: Translate): string {
-  if (connection.phase === "online") return t("app.status.online")
-  if (connection.phase === "connecting") return t("app.status.connecting")
-  if (connection.phase === "unconfigured") return t("options.apiUnconfigured")
-  switch (connection.failure) {
-    case "unauthorized":
-      return t("options.apiUnauthorized")
-    case "timeout":
-      return t("options.apiTimeout")
-    case "server_error":
-      return t("options.apiServerError")
-    case "stream_closed":
-      return t("options.apiStreamClosed")
-    default:
-      return t("options.apiUnreachable")
-  }
-}
-
-const TOOLS = [
-  "tabs_context",
-  "tabs_create",
-  "tabs_close",
-  "tabs_attach",
-  "navigate",
-  "read_page",
-  "find",
-  "get_page_text",
-  "form_input",
-  "computer",
-  "javascript_tool",
-  "read_console_messages",
-  "read_network_requests",
-  "resize_window",
-  "update_plan",
-  "upload_image",
-  "gif_creator",
-  "browser_batch",
-] as const
-
-interface SettingsDraft {
-  mode: PermissionMode
-  defaultModel: ModelRef | null
-  findMode: "heuristic" | "model"
-  timeoutSeconds: number
-  soundEnabled: boolean
-  notifyEnabled: boolean
-  bringTabsToFront: boolean
-  toolDisplay: "grouped" | "rows" | "full" | "hidden"
-  followTabGroups: boolean
-  autoGroupNewSessions: boolean
-  workspace: string
-  allowText: string
-  denyText: string
-}
-
-function parseHosts(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-}
-
-function draftFromSnapshot(
-  snapshot: AppSnapshot,
-  allowText: string,
-  denyText: string,
-): SettingsDraft {
-  const config = snapshot.config
-  return {
-    mode: config?.permissionMode ?? "allow",
-    defaultModel: config?.defaultModel ?? snapshot.defaultModel ?? null,
-    findMode: config?.findMode ?? "heuristic",
-    timeoutSeconds: Math.round((config?.permissionTimeoutMs ?? 60_000) / 1000),
-    soundEnabled: config?.soundEnabled !== false,
-    notifyEnabled: config?.notifyEnabled !== false,
-    bringTabsToFront: config?.bringTabsToFront === true,
-    toolDisplay: config?.toolDisplay ?? "grouped",
-    followTabGroups: config?.followTabGroups !== false,
-    autoGroupNewSessions: config?.autoGroupNewSessions === true,
-    workspace: config?.directory ?? "",
-    allowText,
-    denyText,
-  }
-}
+import type { LocalePreference } from "../shared/i18n"
+import { draftFromSnapshot, parseHosts, type SettingsDraft, type ToolDisplayMode } from "./settingsDraft"
+import { ConnectionSection } from "./ConnectionSection"
+import { PermissionsSection } from "./PermissionsSection"
+import { ChatToolsSection } from "./ChatToolsSection"
 
 export default function App() {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [language, setLanguage] = useState<LocalePreference>("en")
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null)
   const [savedDraft, setSavedDraft] = useState<SettingsDraft | null>(null)
@@ -117,7 +35,7 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState(true)
   const [notifyEnabled, setNotifyEnabled] = useState(true)
   const [bringTabsToFront, setBringTabsToFront] = useState(false)
-  const [toolDisplay, setToolDisplay] = useState<"grouped" | "rows" | "full" | "hidden">("grouped")
+  const [toolDisplay, setToolDisplay] = useState<ToolDisplayMode>("grouped")
   const [followTabGroups, setFollowTabGroups] = useState(true)
   const [autoGroupNewSessions, setAutoGroupNewSessions] = useState(false)
   const [workspace, setWorkspace] = useState("")
@@ -170,13 +88,13 @@ export default function App() {
     let active = true
     void Promise.all([request({ type: "state:get" }), getAllowList(), getDenyList()]).then(([response, allow, deny]) => {
       if (!active) return
-      const allowText = allow.join("\n")
-      const denyText = deny.join("\n")
-      setAllowText(allowText)
-      setDenyText(denyText)
+      const nextAllow = allow.join("\n")
+      const nextDeny = deny.join("\n")
+      setAllowText(nextAllow)
+      setDenyText(nextDeny)
       if (response.ok && response.snapshot) {
         setSnapshot(response.snapshot)
-        const draft = draftFromSnapshot(response.snapshot, allowText, denyText)
+        const draft = draftFromSnapshot(response.snapshot, nextAllow, nextDeny)
         applyDraft(draft)
         setSavedDraft(draft)
       }
@@ -216,9 +134,7 @@ export default function App() {
     if (response.snapshot) {
       setSnapshot(response.snapshot)
       if (!modelTouched) {
-        setDefaultModel(
-          response.snapshot.config?.defaultModel ?? response.snapshot.defaultModel ?? null,
-        )
+        setDefaultModel(response.snapshot.config?.defaultModel ?? response.snapshot.defaultModel ?? null)
       }
     }
   }
@@ -251,7 +167,6 @@ export default function App() {
         setSaveError(response.error)
         return
       }
-
       setSnapshot((current) =>
         current && response.snapshot ? { ...current, config: response.snapshot.config } : current,
       )
@@ -266,17 +181,14 @@ export default function App() {
           await setPermissionLists(parseHosts(currentDraft.allowText), parseHosts(currentDraft.denyText))
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error)
-          const message = t("options.saveListsFailed", { detail })
-          setSaveError(message)
+          setSaveError(t("options.saveListsFailed", { detail }))
           return
         }
       }
-
       setSavedDraft(currentDraft)
       showToast(t("options.saved"))
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      setSaveError(message)
+      setSaveError(error instanceof Error ? error.message : String(error))
     } finally {
       setSaving(false)
     }
@@ -300,13 +212,13 @@ export default function App() {
 
   async function openPanel() {
     try {
-      const window = await chrome.windows.getCurrent()
-      if (window.id !== undefined) {
-        await chrome.sidePanel.open({ windowId: window.id })
+      const win = await chrome.windows.getCurrent()
+      if (win.id !== undefined) {
+        await chrome.sidePanel.open({ windowId: win.id })
         return
       }
     } catch {
-      // fall through
+      // Fall back to opening the sidepanel document in a tab.
     }
     await chrome.tabs.create({ url: chrome.runtime.getURL("sidepanel.html") })
   }
@@ -332,9 +244,7 @@ export default function App() {
           </span>
           <h1>{t("options.title")}</h1>
           <span className="spacer" />
-          <Button onClick={() => void openPanel()}>
-            {t("options.openPanel")}
-          </Button>
+          <Button onClick={() => void openPanel()}>{t("options.openPanel")}</Button>
         </div>
         <p className="lead">{t("options.lead")}</p>
 
@@ -351,38 +261,17 @@ export default function App() {
 
         {config && savedDraft ? (
           <div className="options-savebar">
-            <div
-              className={`options-savebar-state${hasChanges ? " pending" : ""}`}
-              role="status"
-              aria-live="polite"
-            >
+            <div className={`options-savebar-state${hasChanges ? " pending" : ""}`} role="status" aria-live="polite">
               <span className={`dot ${hasChanges ? "warn" : "ok"}`} />
-              {saving
-                ? t("options.saving")
-                : hasChanges
-                  ? t("options.unsaved")
-                  : t("options.savedStatus")}
+              {saving ? t("options.saving") : hasChanges ? t("options.unsaved") : t("options.savedStatus")}
             </div>
             <div className="options-savebar-actions">
-              <Button
-                disabled={!hasChanges || saving}
-                onClick={discardChanges}
-              >
-                {t("options.discard")}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={!hasChanges || saving}
-                onClick={() => void saveSettings()}
-              >
+              <Button disabled={!hasChanges || saving} onClick={discardChanges}>{t("options.discard")}</Button>
+              <Button variant="primary" disabled={!hasChanges || saving} onClick={() => void saveSettings()}>
                 {saving ? t("options.saving") : t("options.saveChanges")}
               </Button>
             </div>
-            {saveError ? (
-              <p className="options-save-error" role="alert">
-                {saveError}
-              </p>
-            ) : null}
+            {saveError ? <p className="options-save-error" role="alert">{saveError}</p> : null}
           </div>
         ) : null}
 
@@ -406,72 +295,18 @@ export default function App() {
           </div>
         </section>
 
-        <section className="card" id="options-connection">
-          <h2>{t("options.connection")}</h2>
-          <div className="status-line">
-            <div className="status-detail">
-              <span
-                className={`dot ${
-                  snapshot.connection.phase === "online"
-                    ? "ok"
-                    : snapshot.connection.phase === "offline"
-                      ? "err"
-                      : "warn"
-                }`}
-              />
-              <span className="status-label">
-                {t("options.api", { state: describeConnection(snapshot.connection, t) })}
-              </span>
-            </div>
-            {config ? (
-              <Button size="sm" onClick={() => void reconnectBackend()}>
-                <RefreshIcon size={13} /> {t("options.reconnect")}
-              </Button>
-            ) : null}
-          </div>
-          <div className="status-line">
-            <div className="status-detail">
-              <span className={`dot ${snapshot.relay.connected ? "ok" : "warn"}`} />
-              <span className="status-label">
-                {t("options.tools", { state: describeRelay(snapshot.relay, locale) })}
-              </span>
-            </div>
-            <Button size="sm" onClick={() => void request({ type: "relay:reconnect" })}>
-              <RefreshIcon size={13} /> {t("options.reconnectPlugin")}
-            </Button>
-          </div>
-          {config ? (
-            <>
-              <dl className="kv">
-                <dt>{t("options.server")}</dt>
-                <dd>{config.baseUrl}</dd>
-                <dt>{t("options.token")}</dt>
-                <dd>{t("options.tokenHidden", { head: config.token.slice(0, 6), tail: config.token.slice(-4) })}</dd>
-              </dl>
-              <div className="row">
-                <Button variant="danger" disabled={saving} onClick={() => void unpair()}>
-                  {t("options.disconnect")}
-                </Button>
-              </div>
-            </>
-          ) : (
-            <div className="field">
-              <label htmlFor="pair">{t("options.pairLabel")}</label>
-              <Input
-                id="pair"
-                value={link}
-                onChange={(event) => setLink(event.target.value)}
-                placeholder="http://127.0.0.1:49374/auth/connect/..."
-                spellCheck={false}
-              />
-              <div className="row">
-                <Button variant="primary" disabled={busy || !link.trim()} onClick={() => void pair()}>
-                  {busy ? t("options.pairBusy") : t("options.pairAction")}
-                </Button>
-              </div>
-            </div>
-          )}
-        </section>
+        <ConnectionSection
+          snapshot={snapshot}
+          config={config}
+          link={link}
+          busy={busy}
+          saving={saving}
+          onLinkChange={setLink}
+          onPair={() => void pair()}
+          onUnpair={() => void unpair()}
+          onReconnectBackend={() => void reconnectBackend()}
+          onReconnectRelay={() => void request({ type: "relay:reconnect" })}
+        />
 
         {config ? (
           <fieldset className="options-form" disabled={saving}>
@@ -490,24 +325,14 @@ export default function App() {
                     }}
                   />
                 </div>
-                <p className="desc">
-                  {t("options.modelsCount", { count: snapshot.models.length })}
-                </p>
+                <p className="desc">{t("options.modelsCount", { count: snapshot.models.length })}</p>
               </div>
               <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={followTabGroups}
-                  onChange={(event) => setFollowTabGroups(event.target.checked)}
-                />
+                <input type="checkbox" checked={followTabGroups} onChange={(e) => setFollowTabGroups(e.target.checked)} />
                 <span>{t("options.followGroups")}</span>
               </label>
               <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={autoGroupNewSessions}
-                  onChange={(event) => setAutoGroupNewSessions(event.target.checked)}
-                />
+                <input type="checkbox" checked={autoGroupNewSessions} onChange={(e) => setAutoGroupNewSessions(e.target.checked)} />
                 <span>{t("options.autoGroup")}</span>
               </label>
               <div className="field">
@@ -525,77 +350,16 @@ export default function App() {
               </div>
             </section>
 
-            <section className="card" id="options-access">
-              <h2>{t("options.permissions")}</h2>
-              <p className="desc">{t("options.permissionsHint")}</p>
-              <div className="radio-row">
-                {(
-                  [
-                    ["ask", t("options.mode.ask"), t("options.mode.askHint")],
-                    ["allow", t("options.mode.allow"), t("options.mode.allowHint")],
-                    ["deny", t("options.mode.deny"), t("options.mode.denyHint")],
-                  ] as const
-                ).map(([value, label, description]) => (
-                  <label key={value}>
-                    <input
-                      type="radio"
-                      name="permission-mode"
-                      checked={mode === value}
-                      onChange={() => setMode(value)}
-                    />
-                    <span>
-                      <strong>{label}</strong>
-                      <br />
-                      <span className="desc">{description}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-              {mode === "allow" ? (
-                <p className="permission-warning" role="note">
-                  {t("options.mode.allowWarning")}
-                </p>
-              ) : null}
-              <div className="field">
-                <label htmlFor="timeout">{t("options.timeout")}</label>
-                <Select
-                  id="timeout"
-                  value={timeoutSeconds}
-                  onChange={(event) => setTimeoutSeconds(Number(event.target.value))}
-                >
-                  <option value={30}>{t("options.timeout.30")}</option>
-                  <option value={60}>{t("options.timeout.60")}</option>
-                  <option value={120}>{t("options.timeout.120")}</option>
-                  <option value={300}>{t("options.timeout.300")}</option>
-                </Select>
-              </div>
-              <div className="field">
-                <label htmlFor="allow">{t("options.allowList")}</label>
-                <textarea
-                  id="allow"
-                  className="textarea"
-                  value={allowText}
-                  onChange={(event) => setAllowText(event.target.value)}
-                  placeholder={"github.com\nexample.com"}
-                  spellCheck={false}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="deny">{t("options.denyList")}</label>
-                <textarea
-                  id="deny"
-                  className="textarea"
-                  value={denyText}
-                  onChange={(event) => setDenyText(event.target.value)}
-                  placeholder="banco.com"
-                  spellCheck={false}
-                />
-              </div>
-              <details className="options-details">
-                <summary>{t("options.security")}</summary>
-                <p className="desc">{t("options.securityHint")}</p>
-              </details>
-            </section>
+            <PermissionsSection
+              mode={mode}
+              timeoutSeconds={timeoutSeconds}
+              allowText={allowText}
+              denyText={denyText}
+              onModeChange={setMode}
+              onTimeoutChange={setTimeoutSeconds}
+              onAllowTextChange={setAllowText}
+              onDenyTextChange={setDenyText}
+            />
 
             <section className="card" id="options-behavior">
               <h2>{t("options.behavior")}</h2>
@@ -611,64 +375,20 @@ export default function App() {
                 </Select>
               </div>
               <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={soundEnabled}
-                  onChange={(event) => setSoundEnabled(event.target.checked)}
-                />
+                <input type="checkbox" checked={soundEnabled} onChange={(e) => setSoundEnabled(e.target.checked)} />
                 <span>{t("options.sound")}</span>
               </label>
               <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={notifyEnabled}
-                  onChange={(event) => setNotifyEnabled(event.target.checked)}
-                />
+                <input type="checkbox" checked={notifyEnabled} onChange={(e) => setNotifyEnabled(e.target.checked)} />
                 <span>{t("options.notify")}</span>
               </label>
               <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={bringTabsToFront}
-                  onChange={(event) => setBringTabsToFront(event.target.checked)}
-                />
+                <input type="checkbox" checked={bringTabsToFront} onChange={(e) => setBringTabsToFront(e.target.checked)} />
                 <span>{t("options.bringToFront")}</span>
               </label>
             </section>
 
-            <section className="card" id="options-chat">
-              <h2>{t("options.chat")}</h2>
-              <div className="field">
-                <label htmlFor="tool-display">{t("options.toolDisplay")}</label>
-                <Select
-                  id="tool-display"
-                  value={toolDisplay}
-                  onChange={(event) =>
-                    setToolDisplay(
-                      event.target.value as "grouped" | "rows" | "full" | "hidden",
-                    )
-                  }
-                >
-                  <option value="grouped">{t("options.toolDisplay.grouped")}</option>
-                  <option value="rows">{t("options.toolDisplay.rows")}</option>
-                  <option value="full">{t("options.toolDisplay.full")}</option>
-                  <option value="hidden">{t("options.toolDisplay.hidden")}</option>
-                </Select>
-                <p className="desc">{t("options.toolDisplayHint")}</p>
-              </div>
-              <details className="options-details">
-                <summary>{t("options.browserTools")}</summary>
-                <p className="desc">{t("options.browserToolsHint")}</p>
-                <dl className="kv tools">
-                  {TOOLS.map((name) => (
-                    <div className="tool-definition" key={name}>
-                      <dt>{name}</dt>
-                      <dd>{t(`options.tool.${name}`)}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            </section>
+            <ChatToolsSection toolDisplay={toolDisplay} onToolDisplayChange={setToolDisplay} />
           </fieldset>
         ) : null}
       </div>

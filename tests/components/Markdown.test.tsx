@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
 import { Markdown } from "../../src/components/Markdown"
 
 describe("components/Markdown", () => {
@@ -63,5 +64,41 @@ describe("components/Markdown", () => {
   it("lida com texto vazio", () => {
     const { container } = render(<Markdown text="" />)
     expect(container.querySelector(".msg-body")).toBeEmptyDOMElement()
+  })
+
+  it("renderiza bloco mermaid com toolbar interativa", () => {
+    render(<Markdown text={"```mermaid\ngraph TD\nA --> B\n```"} />)
+    expect(screen.getByText("Mermaid")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "View source" })).toBeInTheDocument()
+  })
+
+  it("renderiza imagem markdown com controle de ampliação", () => {
+    render(<Markdown text="![Preview](https://example.com/pic.png)" />)
+    expect(screen.getByRole("button", { name: "Inspect: Preview" })).toBeInTheDocument()
+  })
+
+  it("renderiza bloco de código com idioma e botão de cópia", async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    render(<Markdown text={"```ts\nconst x = 42\n```"} />)
+
+    expect(screen.getByText("ts")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Copy code" }))
+    expect(writeText).toHaveBeenCalledWith("const x = 42")
+  })
+
+  it("abre galeria multi-imagem quando há várias imagens no mesmo markdown", async () => {
+    const user = userEvent.setup()
+    render(
+      <Markdown
+        text={"![One](https://example.com/1.png \"One\")\n\n![Two](data:image/png;base64,AAA \"Two\")"}
+      />,
+    )
+    expect(screen.getByAltText("Two")).toHaveAttribute("src", "data:image/png;base64,AAA")
+    await user.click(screen.getByRole("button", { name: "Inspect: One" }))
+    expect(screen.getByText("1 / 2")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Next" }))
+    expect(screen.getByText("2 / 2")).toBeInTheDocument()
   })
 })

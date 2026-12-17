@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react"
-import { PORT_NAME, type UiEvent, type UiResponse } from "../shared/protocol"
-import type { AppSnapshot, BrowserTabContext, FormAnswer, FormInfo, ModelRef, PermissionDecision, PermissionRequest } from "../shared/types"
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { UiResponse } from "../shared/protocol"
+import type { FormAnswer, FormInfo, ModelRef, PermissionDecision } from "../shared/types"
 import { Logo } from "../components/icons"
 import { describeRelay } from "../components/relayStatus"
 import { Badge, IconButton } from "../components/ui"
@@ -16,191 +16,71 @@ import { sessionStats } from "./sessionStats"
 import { request } from "./api"
 import { useI18n } from "../shared/i18n/react"
 import { loadLocale, watchLocalePreference } from "../shared/i18n/runtime"
-import { DraftInbox } from "../shared/storage"
 import { ConversationDraft, DraftFileError, DraftFiles, type DraftFile } from "../shared/draft"
 import { SessionDialog, useSessionRoles } from "./SessionDialog"
-import type { Project, SessionCreateInput } from "@opencode/client"
-
-const EMPTY_DRAFT = new ConversationDraft()
-
-async function listSessionTabs(sessionID: string): Promise<BrowserTabContext[]> {
-  const response = await request({ type: "tabs:list", sessionID })
-  if (!response.ok) throw new Error(response.error)
-  return response.tabs ?? []
-}
+import { EMPTY_DRAFT, listSessionTabs, useDrawerState, useSidepanelRuntime } from "./useSidepanelRuntime"
+import type { SessionCreateInput } from "@opencode/client"
 
 export default function App() {
   const { t, locale } = useI18n()
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null)
-  const [permissions, setPermissions] = useState<PermissionRequest[]>([])
   const [formBusyID, setFormBusyID] = useState<string | null>(null)
   const [pairError, setPairError] = useState<string | null>(null)
   const [pairBusy, setPairBusy] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, ConversationDraft>>({})
   const [sending, setSending] = useState(false)
   const [readingFiles, setReadingFiles] = useState<number>(0)
   const sendingRef = useRef(false)
   const [creating, setCreating] = useState(false)
   const [createDialog, setCreateDialog] = useState(false)
-  const [projectResult, setProjectResult] = useState<{ serverUrl: string; projects: Project[]; error?: string } | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const [agentChanging, setAgentChanging] = useState<string | null>(null)
   const creatingRef = useRef(false)
   const [modelChange, setModelChange] = useState<{ sessionID: string | null; model: ModelRef } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-  const [contextResult, setContextResult] = useState<{
-    sessionID: string
-    tabs: BrowserTabContext[]
-    error: string | null
-  } | null>(null)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerPinned, setDrawerPinned] = useState(false)
-  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  function clearHoverTimer() {
-    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current)
-    hoverTimerRef.current = null
-  }
-
-  function closeDrawer() {
-    clearHoverTimer()
-    setDrawerOpen(false)
-    setDrawerPinned(false)
-  }
-
-  function toggleDrawer() {
-    if (drawerOpen && drawerPinned) {
-      closeDrawer()
-      return
-    }
-    clearHoverTimer()
-    setDrawerOpen(true)
-    setDrawerPinned(true)
-  }
-
-  function hoverOpenDrawer() {
-    clearHoverTimer()
-    setDrawerOpen(true)
-  }
-
-  function hoverCloseDrawer() {
-    if (drawerPinned) return
-    clearHoverTimer()
-    hoverTimerRef.current = setTimeout(() => setDrawerOpen(false), 180)
-  }
-
-  useEffect(() => () => {
-    if (hoverTimerRef.current !== null) clearTimeout(hoverTimerRef.current)
-  }, [])
-
-  // O rascunho é por conversa: trocar de sessão não pode apagar o que foi
-  // digitado na outra.
-  const draftKey = snapshot?.activeSessionID ?? "none"
-  const draft = drafts[draftKey] ?? EMPTY_DRAFT
-
-  function updateDraft(key: string, update: (current: ConversationDraft) => ConversationDraft) {
-    setDrafts((current) => ({ ...current, [key]: update(current[key] ?? EMPTY_DRAFT) }))
-  }
-
-  function setDraft(text: string) {
-    updateDraft(draftKey, (current) => current.withText(text))
-  }
-
-  function showToast(message: string) {
+  const showToast = useCallback((message: string) => {
     setToast(message)
     setTimeout(() => setToast((current) => (current === message ? null : current)), 3000)
-  }
+  }, [])
+
+  const {
+    drawerOpen,
+    drawerPinned,
+    closeDrawer,
+    toggleDrawer,
+    hoverOpenDrawer,
+    hoverCloseDrawer,
+  } = useDrawerState()
+
+  const {
+    snapshot,
+    setSnapshot,
+    permissions,
+    setPermissions,
+    drafts,
+    setDrafts,
+    updateDraft,
+    projectCatalog,
+    contextTabs,
+    contextError,
+    setContextResult,
+    online,
+  } = useSidepanelRuntime({ createDialog, onError: showToast })
 
   useEffect(() => {
     void loadLocale()
     watchLocalePreference()
   }, [])
 
-  const serverUrl = snapshot?.config?.baseUrl
-  const online = snapshot?.connection.phase === "online"
-  useEffect(() => {
-    if (!serverUrl || !online) return
-    let current = true
-    void request({ type: "projects:list" }).then((response) => {
-      if (!current) return
-      setProjectResult(response.ok
-        ? { serverUrl, projects: response.projects ?? [] }
-        : { serverUrl, projects: [], error: response.error })
-    })
-    return () => { current = false }
-  }, [serverUrl, online, createDialog])
+  const draftKey = snapshot?.activeSessionID ?? "none"
+  const draft = drafts[draftKey] ?? EMPTY_DRAFT
 
-  useEffect(() => {
-    let disposed = false
-    let stopWatching: (() => void) | undefined
-    void chrome.windows.getCurrent().then(({ id }) => {
-      if (disposed || id === undefined) return
-      stopWatching = DraftInbox.subscribe(id, ({ sessionID, addition }) => {
-        updateDraft(sessionID ?? "none", (current) => current.append(addition))
-      })
-    }).catch(console.error)
-    return () => {
-      disposed = true
-      stopWatching?.()
-    }
-  }, [])
-
-  useEffect(() => {
-    let disposed = false
-    let port: chrome.runtime.Port | null = null
-    let timer: ReturnType<typeof setTimeout> | null = null
-
-    const handle = (message: UiEvent) => {
-      if (message.type === "snapshot") setSnapshot(message.snapshot)
-      if (message.type === "sessions:meta") {
-        setSnapshot((current) => current ? { ...current, sessionMeta: message.items } : current)
-      }
-      if (message.type === "relay") {
-        setSnapshot((current) => (current ? { ...current, relay: message.relay } : current))
-      }
-      if (message.type === "permission") {
-        setPermissions((current) =>
-          current.some((item) => item.id === message.request.id)
-            ? current
-            : [...current, message.request],
-        )
-      }
-      if (message.type === "permission:sync") setPermissions(message.requests)
-      if (message.type === "permission:resolved") {
-        setPermissions((current) =>
-          current.filter((item) => item.id !== message.requestId),
-        )
-      }
-    }
-
-    const connect = () => {
-      if (disposed) return
-      port = chrome.runtime.connect({ name: PORT_NAME })
-      port.onMessage.addListener(handle)
-      port.onDisconnect.addListener(() => {
-        port = null
-        if (!disposed) timer = setTimeout(connect, 1200)
-      })
-      void request({ type: "state:get" }).then((response) => {
-        if (disposed) return
-        if (response.ok && response.snapshot) setSnapshot(response.snapshot)
-        else if (!response.ok) showToast(response.error)
-      })
-    }
-
-    connect()
-    return () => {
-      disposed = true
-      if (timer) clearTimeout(timer)
-      port?.disconnect()
-    }
-  }, [])
+  function setDraft(text: string) {
+    updateDraft(draftKey, (current) => current.withText(text))
+  }
 
   const activeSession = snapshot?.sessions.find((session) => session.id === snapshot.activeSessionID)
   const activeRoles = useSessionRoles(activeSession?.location?.directory, !!activeSession && online)
-  const projectCatalog = projectResult?.serverUrl === serverUrl ? projectResult : null
-  // Sincroniza a sessão exibida com a resposta do service worker: o broadcast
-  // pode não ter chegado quando o usuário já começa a digitar.
+
   function applySelectedSession(response: UiResponse) {
     if (!response.ok || !response.snapshot) return
     const next = response.snapshot
@@ -210,37 +90,11 @@ export default function App() {
       return next
     })
   }
-  // Um pedido de permissão de outra conversa não pode se perder: a fila mostra
-  // primeiro o da sessão exibida e mantém os demais até serem respondidos.
+
   const activePermission =
     permissions.find((item) => item.sessionID === snapshot?.activeSessionID) ??
     permissions[0] ??
     null
-  const hasCurrentContext = contextResult?.sessionID === snapshot?.activeSessionID
-  const contextTabs = hasCurrentContext ? contextResult?.tabs ?? [] : []
-  const contextError = hasCurrentContext ? contextResult?.error ?? null : null
-  const toolRevision = snapshot?.messages
-    .flatMap((message) => message.kind === "assistant" ? message.tools : [])
-    .map((tool) => `${tool.id}:${tool.status}`)
-    .join("|") ?? ""
-
-  useEffect(() => {
-    const sessionID = snapshot?.activeSessionID
-    if (!sessionID) return
-    let current = true
-    void listSessionTabs(sessionID).then((tabs) => {
-      if (!current) return
-      setContextResult({ sessionID, tabs, error: null })
-    }).catch((error: unknown) => {
-      if (!current) return
-      setContextResult({
-        sessionID,
-        tabs: [],
-        error: error instanceof Error ? error.message : String(error),
-      })
-    })
-    return () => { current = false }
-  }, [snapshot?.activeSessionID, toolRevision])
 
   async function pair(link: string) {
     setPairBusy(true)
@@ -259,7 +113,7 @@ export default function App() {
       ? await request({ type: "session:model", model, sessionID })
       : await request({ type: "settings:update", patch: { defaultModel: model } })
     if (!response.ok) {
-      setModelChange((current) => current === pending ? null : current)
+      setModelChange((current) => (current === pending ? null : current))
       showToast(response.error)
       return
     }
@@ -268,11 +122,14 @@ export default function App() {
       setSnapshot((current) => {
         if (!current) return next
         if (!sessionID) return { ...current, config: next.config }
-        return { ...current, sessions: current.sessions.map((session) =>
-          session.id === sessionID ? next.sessions.find((item) => item.id === sessionID) ?? session : session,
-        ) }
+        return {
+          ...current,
+          sessions: current.sessions.map((session) =>
+            session.id === sessionID ? next.sessions.find((item) => item.id === sessionID) ?? session : session,
+          ),
+        }
       })
-      setModelChange((current) => current === pending ? null : current)
+      setModelChange((current) => (current === pending ? null : current))
     }
   }
 
@@ -281,11 +138,8 @@ export default function App() {
     creatingRef.current = true
     setCreating(true)
     try {
-      const window = await chrome.windows.getCurrent().catch(() => undefined)
-      // `null` preserva a escolha explícita dos padrões do servidor no diálogo.
-      // Sem `model`: o worker usa o modelo padrão das configurações, em vez do
-      // modelo que estava selecionado na conversa anterior.
-      const response = await request({ type: "session:new", windowId: window?.id, input })
+      const win = await chrome.windows.getCurrent().catch(() => undefined)
+      const response = await request({ type: "session:new", windowId: win?.id, input })
       if (!response.ok) {
         setCreateError(response.error)
         return
@@ -327,10 +181,13 @@ export default function App() {
       return
     }
     const updated = response.snapshot?.sessions.find((session) => session.id === id)
-    if (updated) setSnapshot((current) => current ? {
-      ...current,
-      sessions: current.sessions.map((session) => session.id === id ? updated : session),
-    } : current)
+    if (updated) {
+      setSnapshot((current) =>
+        current
+          ? { ...current, sessions: current.sessions.map((session) => (session.id === id ? updated : session)) }
+          : current,
+      )
+    }
   }
 
   async function selectSession(id: string) {
@@ -345,11 +202,13 @@ export default function App() {
     if (!window.confirm(t("app.confirm.deleteSession"))) return
     const response = await request({ type: "session:delete", id })
     if (!response.ok) showToast(response.error)
-    else setDrafts((current) => {
-      const next = { ...current }
-      delete next[id]
-      return next
-    })
+    else {
+      setDrafts((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
+    }
   }
 
   async function attachCurrentTab() {
@@ -518,7 +377,7 @@ export default function App() {
         ? t("app.offline.connecting")
         : snapshot.connection.phase === "unconfigured"
           ? t("app.offline.unconfigured")
-           : null
+          : null
   const connectionLabel = `${t("app.apiTitle", {
     status: statusLabel,
     detail: snapshot.connection.detail ?? undefined,

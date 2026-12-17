@@ -322,7 +322,7 @@ describe("background/tools/computer", () => {
 
       expect(mocks.cursor).toHaveBeenCalledWith(1, 10, 20)
       expect(mocks.cdp.mouse).toHaveBeenCalledWith(1, "mouseMoved", 10, 20)
-      expect(result.content).toBe("Hover em (10, 20).")
+      expect(result.content).toBe("Hovered (10, 20).")
     })
 
     it("usa hoverRef em iframes", async () => {
@@ -334,7 +334,7 @@ describe("background/tools/computer", () => {
       expect(mocks.cdp.mouse).not.toHaveBeenCalled()
       expect(mocks.indicator).toHaveBeenCalledWith(1, "Hovering", true)
       expect(mocks.hideIndicator).toHaveBeenCalledWith(1)
-      expect(result.content).toBe("Hover em f2_ref_1 (iframe, via eventos de DOM).")
+      expect(result.content).toBe("Hovered f2_ref_1 (iframe, via DOM events).")
     })
 
     it("propaga error do hoverRef em iframe", async () => {
@@ -438,9 +438,9 @@ describe("background/tools/computer", () => {
 
     it("exige text", async () => {
       const mocks = makeMocks()
-      await expect(computerTools.computer({ action: "type" }, mocks.ctx)).rejects.toThrow("Informe `text`.")
+      await expect(computerTools.computer({ action: "type" }, mocks.ctx)).rejects.toThrow("Provide `text`.")
       await expect(computerTools.computer({ action: "type", text: "" }, mocks.ctx)).rejects.toThrow(
-        "Informe `text`.",
+        "Provide `text`.",
       )
     })
   })

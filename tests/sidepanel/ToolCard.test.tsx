@@ -102,7 +102,7 @@ describe("sidepanel/ToolCard", () => {
     expect(container.querySelector(".tool-status")).toHaveClass("error")
   })
 
-  it("renderiza imagens em base64 (no máximo três)", () => {
+  it("renderiza imagens em base64 (no máximo três)", async () => {
     const images = [1, 2, 3, 4].map((index) => ({
       name: `shot-${index}.png`,
       mime: "image/png",
@@ -115,6 +115,12 @@ describe("sidepanel/ToolCard", () => {
     expect(rendered[0]).toHaveAttribute("src", "data:image/png;base64,AAA1")
     expect(rendered[0]).toHaveAttribute("alt", "shot-1.png")
     expect(rendered[0]).toHaveAttribute("loading", "lazy")
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "Inspect: shot-1.png" }))
+    expect(screen.getByRole("dialog", { name: "shot-1.png" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    expect(screen.queryByRole("dialog", { name: "shot-1.png" })).not.toBeInTheDocument()
   })
 
   it("não renderiza imagens quando a lista está vazia", () => {
