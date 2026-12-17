@@ -178,6 +178,12 @@ describe("components/PermissionCard", () => {
     expect(onDecision).toHaveBeenCalledWith({ allowed: false })
   })
 
+  it("shows remaining countdown when expiresAt is provided", () => {
+    const expiresAt = Date.now() + 25_000
+    render(<PermissionCard request={makeRequest({ expiresAt })} onDecision={vi.fn()} />)
+    expect(screen.getByText(/\d+s left/)).toBeInTheDocument()
+  })
+
   it("mostra a mudança de domínio com decisões específicas", async () => {
     const onDecision = vi.fn()
     const user = userEvent.setup()

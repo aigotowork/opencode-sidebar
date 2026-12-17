@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { PermissionDecision, PermissionRequest } from "../shared/types"
 import { CheckIcon, XIcon } from "./icons"
 import { Button } from "./ui"
@@ -60,6 +60,17 @@ export function PermissionCard({ request, sessionLabel, onDecision }: Props) {
 
   const isPlan = request.kind === "plan"
   const isDomain = request.kind === "domain"
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!request.expiresAt) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [request.expiresAt])
+
+  const remainingSeconds = request.expiresAt
+    ? Math.max(0, Math.ceil((request.expiresAt - now) / 1000))
+    : null
 
   return (
     <div
@@ -69,9 +80,14 @@ export function PermissionCard({ request, sessionLabel, onDecision }: Props) {
       aria-modal="true"
       aria-label={t("permission.title")}
     >
-      {request.host ? (
+      {request.host || remainingSeconds !== null ? (
         <div className="permission-host">
-          <span title={sessionLabel}>{request.host}</span>
+          {request.host ? <span title={sessionLabel}>{request.host}</span> : <span />}
+          {remainingSeconds !== null ? (
+            <span className="permission-countdown" aria-live="off">
+              {t("permission.expiresIn", { seconds: remainingSeconds })}
+            </span>
+          ) : null}
         </div>
       ) : null}
 

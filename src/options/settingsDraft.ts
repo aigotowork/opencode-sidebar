@@ -36,6 +36,7 @@ export interface SettingsDraft {
   followTabGroups: boolean
   autoGroupNewSessions: boolean
   workspace: string
+  relayPort: string
   allowText: string
   denyText: string
 }
@@ -65,6 +66,14 @@ export function parseHosts(text: string): string[] {
     .filter(Boolean)
 }
 
+export function parseRelayPort(raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const parsed = Number(trimmed)
+  if (!Number.isInteger(parsed) || parsed < 1024 || parsed > 65532) return undefined
+  return parsed
+}
+
 export function draftFromSnapshot(
   snapshot: AppSnapshot,
   allowText: string,
@@ -83,6 +92,7 @@ export function draftFromSnapshot(
     followTabGroups: config?.followTabGroups !== false,
     autoGroupNewSessions: config?.autoGroupNewSessions === true,
     workspace: config?.directory ?? "",
+    relayPort: config?.relayPort ? String(config.relayPort) : "",
     allowText,
     denyText,
   }

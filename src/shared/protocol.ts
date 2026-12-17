@@ -23,7 +23,7 @@ export const RELAY_PROTOCOL = 1;
 /** Plugin -> extension */
 export type RelayInbound =
   | {
-      /** Handshake do plugin: informa o home e a pasta de conversas. */
+      /** Plugin handshake carrying home and conversations workspace paths. */
       type: "ready";
       v?: number;
       home?: string;
@@ -74,7 +74,7 @@ export type UiRequest =
   | {
       type: "session:new";
       input?: SessionCreateInput;
-      /** Janela do painel: o grupo automático nasce nela, não na última focada. */
+      /** Panel window ID so auto-created tab groups open in the same window. */
       windowId?: number;
     }
   | { type: "session:select"; id: string }
@@ -120,7 +120,7 @@ export type UiResponse =
       agents?: AgentInfo[];
       session?: SessionInfo;
       tabs?: BrowserTabContext[];
-      /** `session:new`: o grupo de abas foi criado junto com a conversa. */
+      /** `session:new`: true when a tab group was created alongside the session. */
       groupCreated?: boolean;
     }
   | { ok: false; error: string; failure?: ConnectionFailure };
@@ -128,11 +128,11 @@ export type UiResponse =
 /** Broadcast from service worker to extension pages. */
 export type UiEvent =
   | { type: "snapshot"; snapshot: AppSnapshot }
-  /** Atualização barata de ocupado/não lido de outras sessões. */
+  /** Lightweight busy/unread update for background sessions. */
   | { type: "sessions:meta"; items: SessionMeta[] }
   | { type: "relay"; relay: RelayState }
   | { type: "permission"; request: PermissionRequest }
-  /** Lista autoritativa de pedidos abertos, enviada ao conectar um painel. */
+  /** Authoritative list of open permission requests sent on panel connect. */
   | { type: "permission:sync"; requests: PermissionRequest[] }
   | { type: "permission:resolved"; requestId: string };
 

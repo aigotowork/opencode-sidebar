@@ -4,6 +4,7 @@ import { IconButton } from "./ui"
 import { MediaViewer } from "./MediaViewer"
 import { mermaidRenderer, type MermaidRenderer } from "./mermaidRenderer"
 import { useI18n } from "../shared/i18n/react"
+import { currentTheme, subscribeTheme, type ResolvedTheme } from "../shared/theme"
 
 interface Props {
   code: string
@@ -21,24 +22,27 @@ const STREAMING_DEBOUNCE_MS = 260
 
 export function MermaidDiagram({ code, streaming = false, renderer = mermaidRenderer }: Props) {
   const { t } = useI18n()
+  const [theme, setTheme] = useState<ResolvedTheme>(() => currentTheme())
   const trimmed = code.trim()
-  const cached = renderer.getCached(trimmed)
+  const cached = renderer.getCached(trimmed, theme)
   const [state, setState] = useState<RenderState | null>(null)
   const [lastGoodSvg, setLastGoodSvg] = useState<string | null>(cached)
   const [showCode, setShowCode] = useState(false)
   const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(false)
 
+  useEffect(() => subscribeTheme(setTheme), [])
+
   useEffect(() => {
-    if (!trimmed || renderer.getCached(trimmed)) return
+    if (!trimmed || renderer.getCached(trimmed, theme)) return
     let active = true
 
     const execute = () => {
-      void renderer.render(trimmed).then(
+      void renderer.render(trimmed, theme).then(
         (result) => {
           if (!active) return
           setLastGoodSvg(result.svg)
-          setState({ source: trimmed, svg: result.svg, error: null })
+          setState({ source: `${theme}:${trimmed}`, svg: result.svg, error: null })
         },
         (reason: unknown) => {
           if (!active) return
@@ -47,7 +51,7 @@ export function MermaidDiagram({ code, streaming = false, renderer = mermaidRend
             return
           }
           setState({
-            source: trimmed,
+            source: `${theme}:${trimmed}`,
             svg: null,
             error: reason instanceof Error ? reason.message : String(reason),
           })
@@ -67,11 +71,12 @@ export function MermaidDiagram({ code, streaming = false, renderer = mermaidRend
     return () => {
       active = false
     }
-  }, [trimmed, streaming, renderer])
+  }, [trimmed, streaming, renderer, theme])
 
-  const currentSvg = cached ?? (state?.source === trimmed ? state.svg : null)
+  const renderKey = `${theme}:${trimmed}`
+  const currentSvg = cached ?? (state?.source === renderKey ? state.svg : null)
   const svg = currentSvg ?? (streaming ? lastGoodSvg : null)
-  const error = streaming || cached ? null : (state?.source === trimmed ? state.error : null)
+  const error = streaming || cached ? null : (state?.source === renderKey ? state.error : null)
 
   async function copySource() {
     try {

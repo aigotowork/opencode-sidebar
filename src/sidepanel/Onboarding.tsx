@@ -15,10 +15,10 @@ interface Props {
 }
 
 const PAIR_COMMAND = "opencode pair"
-const PLUGIN_COMMAND = "cp plugin/browser-relay.ts ~/.config/opencode/plugins/"
+const PLUGIN_COMMAND = "node scripts/install-plugin.mjs"
 
 export function Onboarding({ relay, error, busy, onPair, onReconnect }: Props) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [link, setLink] = useState("")
   const [copied, setCopied] = useState<string | null>(null)
 
@@ -67,6 +67,18 @@ export function Onboarding({ relay, error, busy, onPair, onReconnect }: Props) {
         </Button>
       </div>
 
+      <div className="status-line">
+        <div className="status-detail">
+          <span className={`dot ${relay.connected ? "ok" : "warn"}`} />
+          <span className="status-label">
+            {relay.connected ? t("onboarding.plugin.connected") : describeRelay(relay, locale)}
+          </span>
+        </div>
+        <Button size="sm" onClick={onReconnect}>
+          <RefreshIcon size={13} /> {t("onboarding.plugin.reconnect")}
+        </Button>
+      </div>
+
       <details className="onboarding-plugin-disclosure">
         <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13 }}>
           {t("onboarding.plugin.title")}
@@ -78,17 +90,6 @@ export function Onboarding({ relay, error, busy, onPair, onReconnect }: Props) {
             <IconButton onClick={() => void copy(PLUGIN_COMMAND, "plugin")} title={t("app.copyCommand")}>
               {copied === "plugin" ? <CheckIcon size={14} /> : <Copy size={14} aria-hidden="true" />}
             </IconButton>
-          </div>
-          <div className="status-line">
-            <div className="status-detail">
-              <span className={`dot ${relay.connected ? "ok" : "warn"}`} />
-              <span className="status-label">
-                {relay.connected ? t("onboarding.plugin.connected") : describeRelay(relay)}
-              </span>
-            </div>
-            <Button size="sm" onClick={onReconnect}>
-              <RefreshIcon size={13} /> {t("onboarding.plugin.reconnect")}
-            </Button>
           </div>
         </div>
       </details>

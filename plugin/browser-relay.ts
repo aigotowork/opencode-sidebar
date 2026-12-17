@@ -23,8 +23,7 @@ import { fileURLToPath } from "node:url"
  * - OPENCODE_SIDEBAR_RELAY_PORT        porta base (padrão 8799)
  * - OPENCODE_SIDEBAR_EXTENSION_ID      id da extensão autorizada
  * - OPENCODE_SIDEBAR_ALLOW_ANY_EXTENSION=1  aceita qualquer chrome-extension://
- * - OPENCODE_SIDEBAR_REQUIRE_HELLO=0   desliga a exigência de `hello` (padrão: exige)
- * - OPENCODE_SIDEBAR_WS_SECRET         segredo opcional que o `hello` deve conter
+ * - OPENCODE_SIDEBAR_REQUIRE_HELLO=0   disable `hello` handshake requirement (default: required)
  */
 
 const PORT = Number(process.env.OPENCODE_SIDEBAR_RELAY_PORT ?? 8799)
@@ -33,7 +32,6 @@ const EXPECTED_EXTENSION_ID =
   process.env.OPENCODE_SIDEBAR_EXTENSION_ID ?? "meapihkmghapjefepmkckpikedpimhin"
 const ALLOW_ANY_EXTENSION = process.env.OPENCODE_SIDEBAR_ALLOW_ANY_EXTENSION === "1"
 const REQUIRE_HELLO = process.env.OPENCODE_SIDEBAR_REQUIRE_HELLO !== "0"
-const WS_SECRET = process.env.OPENCODE_SIDEBAR_WS_SECRET ?? ""
 const CALL_TIMEOUT_MS = 180_000
 const HELLO_TIMEOUT_MS = 5_000
 /**
@@ -1033,7 +1031,7 @@ function startServer(port: number): { stop(force?: boolean): void } {
           socket.data.helloTimer = setTimeout(() => {
             if (!socket.data.authed) {
               try {
-                socket.close(1008, "hello ausente")
+                socket.close(1008, "missing hello")
               } catch {
                 // ignore
               }
@@ -1056,8 +1054,7 @@ function startServer(port: number): { stop(force?: boolean): void } {
 
         if (message.type === "hello") {
           const idOk = ALLOW_ANY_EXTENSION || message.extensionId === EXPECTED_EXTENSION_ID
-          const secretOk = !WS_SECRET || message.secret === WS_SECRET
-          if (!idOk || !secretOk) {
+          if (!idOk) {
             socket.close(1008, "Extension not authorized")
             return
           }

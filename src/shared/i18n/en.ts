@@ -215,6 +215,8 @@ export const en = {
   "chat.suggestion.price":
     "Look up the price of a product in three stores and compare them in a table.",
   "chat.reasoning": "Reasoning",
+  "chat.copyMessage": "Copy reply",
+  "chat.copied": "Copied",
   "chat.reasoningSteps": (p: { count: number }) =>
     p.count === 1 ? "Reasoning" : `Reasoning · ${p.count} steps`,
   "chat.reasoningStepCount": (p: { count: number }) => `${p.count} steps`,
@@ -279,6 +281,7 @@ export const en = {
   "activity.thinking": "thinking",
   "activity.prefix": (p: { detail: string }) => `working: ${p.detail}`,
   "permission.title": "Permission request",
+  "permission.expiresIn": (p: { seconds: number }) => `${p.seconds}s left`,
   "permission.session": (p: { label: string }) => `Session: ${p.label}`,
   "permission.planIntro": "The agent wants to visit these domains before continuing.",
   "permission.domainIntro":
@@ -350,6 +353,13 @@ export const en = {
   "options.language.zhCN": "简体中文",
   "options.language.hint":
     "Applies to the panel, the settings, the on-page indicator and notifications. Saves automatically; agent replies follow the language of your message.",
+  "options.theme.label": "Appearance",
+  "options.theme.system": "Match system",
+  "options.theme.light": "Light",
+  "options.theme.dark": "Dark",
+  "options.relayPort.label": "Plugin relay port (optional)",
+  "options.relayPort.hint":
+    "Base loopback port for the browser tools plugin (default 8799, probes +0..+3). Useful for custom port forwarding.",
   "options.connection": "Connection",
   "options.api": (p: { state: string }) => `API: ${p.state}`,
   "options.apiUnconfigured": "not configured",

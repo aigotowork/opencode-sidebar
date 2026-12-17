@@ -115,7 +115,7 @@ describe("options/App", () => {
     expect(save).toBeDisabled()
   })
 
-  it("usa permitir ações automaticamente quando a config não traz o modo", async () => {
+  it("defaults to allow mode when config omits permissionMode", async () => {
     await renderOptions(
       makeSnapshot({
         config: { ...makeConfig(), permissionMode: undefined } as unknown as OpencodeConfig,

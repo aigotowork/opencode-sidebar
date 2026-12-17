@@ -1,6 +1,6 @@
 import type { Catalog } from "./en"
 
-/** Catálogo de mensagens em chinês simplificado, com o contrato do português. */
+/** Simplified Chinese message catalog implementing the English contract. */
 export const zhCN: Catalog = {
   "page.appendTitle": "将页面内容添加到草稿？",
   "page.sendTitle": "将页面内容发送到 OpenCode？",
@@ -202,6 +202,8 @@ export const zhCN: Catalog = {
   "chat.suggestion.console": "排查此页面的控制台错误和网络请求。",
   "chat.suggestion.price": "查询某件商品在三家商店的价格，用表格比较。",
   "chat.reasoning": "思考过程",
+  "chat.copyMessage": "复制回复",
+  "chat.copied": "已复制",
   "chat.reasoningSteps": (p: { count: number }) =>
     p.count === 1 ? "思考过程" : `思考过程 · ${p.count} 步`,
   "chat.reasoningStepCount": (p: { count: number }) => `${p.count} 步`,
@@ -268,6 +270,7 @@ export const zhCN: Catalog = {
   "activity.prefix": (p: { detail: string }) => `处理中：${p.detail}`,
 
   "permission.title": "权限请求",
+  "permission.expiresIn": (p: { seconds: number }) => `剩余 ${p.seconds} 秒`,
   "permission.session": (p: { label: string }) => `会话：${p.label}`,
   "permission.planIntro": "智能体希望先访问以下域名，再继续操作。",
   "permission.domainIntro": "智能体希望切换域名，这会改变它能访问的内容。",
@@ -333,6 +336,12 @@ export const zhCN: Catalog = {
   "options.language.label": "界面语言",
   "options.language.zhCN": "简体中文",
   "options.language.hint": "适用于面板、设置、页面提示和通知，修改后自动保存。智能体会使用你的消息语言回复。",
+  "options.theme.label": "界面外观",
+  "options.theme.system": "跟随系统",
+  "options.theme.light": "浅色",
+  "options.theme.dark": "深色",
+  "options.relayPort.label": "插件中继端口（可选）",
+  "options.relayPort.hint": "浏览器工具插件的本机基础端口（默认 8799，依次探测 +0..+3），适合自定义端口转发场景。",
   "options.connection": "连接",
   "options.api": (p: { state: string }) => `API：${p.state}`,
   "options.apiUnconfigured": "未配置",

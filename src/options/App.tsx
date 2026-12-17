@@ -6,6 +6,7 @@ import { TerminalIcon } from "../components/icons"
 import { Button, Input, Select } from "../components/ui"
 import { useI18n } from "../shared/i18n/react"
 import { applyLocalePreference, loadLocale, watchLocalePreference } from "../shared/i18n/runtime"
+import { applyThemePreference, getThemePreference, loadTheme, watchThemePreference, type ThemePreference } from "../shared/theme"
 import {
   getAllowList,
   getDenyList,
@@ -13,7 +14,7 @@ import {
   setPermissionLists,
 } from "../shared/storage"
 import type { LocalePreference } from "../shared/i18n"
-import { draftFromSnapshot, parseHosts, type SettingsDraft, type ToolDisplayMode } from "./settingsDraft"
+import { draftFromSnapshot, parseHosts, parseRelayPort, type SettingsDraft, type ToolDisplayMode } from "./settingsDraft"
 import { ConnectionSection } from "./ConnectionSection"
 import { PermissionsSection } from "./PermissionsSection"
 import { ChatToolsSection } from "./ChatToolsSection"
@@ -21,6 +22,7 @@ import { ChatToolsSection } from "./ChatToolsSection"
 export default function App() {
   const { t } = useI18n()
   const [language, setLanguage] = useState<LocalePreference>("en")
+  const [theme, setTheme] = useState<ThemePreference>("system")
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null)
   const [savedDraft, setSavedDraft] = useState<SettingsDraft | null>(null)
   const [saving, setSaving] = useState(false)
@@ -39,6 +41,7 @@ export default function App() {
   const [followTabGroups, setFollowTabGroups] = useState(true)
   const [autoGroupNewSessions, setAutoGroupNewSessions] = useState(false)
   const [workspace, setWorkspace] = useState("")
+  const [relayPort, setRelayPort] = useState("")
   const [link, setLink] = useState("")
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -60,6 +63,7 @@ export default function App() {
     setFollowTabGroups(draft.followTabGroups)
     setAutoGroupNewSessions(draft.autoGroupNewSessions)
     setWorkspace(draft.workspace)
+    setRelayPort(draft.relayPort)
     setAllowText(draft.allowText)
     setDenyText(draft.denyText)
   }, [])
@@ -76,6 +80,7 @@ export default function App() {
     followTabGroups,
     autoGroupNewSessions,
     workspace,
+    relayPort,
     allowText,
     denyText,
   }
@@ -84,7 +89,10 @@ export default function App() {
   useEffect(() => {
     void loadLocale()
     watchLocalePreference()
+    void loadTheme()
+    watchThemePreference()
     void getLocalePreference().then((value) => setLanguage(value ?? "en"))
+    void getThemePreference().then((value) => setTheme(value))
     let active = true
     void Promise.all([request({ type: "state:get" }), getAllowList(), getDenyList()]).then(([response, allow, deny]) => {
       if (!active) return
@@ -161,6 +169,7 @@ export default function App() {
           followTabGroups: currentDraft.followTabGroups,
           autoGroupNewSessions: currentDraft.autoGroupNewSessions,
           directory: currentDraft.workspace.trim() || undefined,
+          relayPort: parseRelayPort(currentDraft.relayPort),
         },
       })
       if (!response.ok) {
@@ -293,6 +302,22 @@ export default function App() {
             </Select>
             <p className="desc">{t("options.language.hint")}</p>
           </div>
+          <div className="field">
+            <label htmlFor="theme">{t("options.theme.label")}</label>
+            <Select
+              id="theme"
+              value={theme}
+              onChange={(event) => {
+                const value = event.target.value as ThemePreference
+                setTheme(value)
+                void applyThemePreference(value)
+              }}
+            >
+              <option value="system">{t("options.theme.system")}</option>
+              <option value="light">{t("options.theme.light")}</option>
+              <option value="dark">{t("options.theme.dark")}</option>
+            </Select>
+          </div>
         </section>
 
         <ConnectionSection
@@ -386,6 +411,19 @@ export default function App() {
                 <input type="checkbox" checked={bringTabsToFront} onChange={(e) => setBringTabsToFront(e.target.checked)} />
                 <span>{t("options.bringToFront")}</span>
               </label>
+              <div className="field">
+                <label htmlFor="relay-port">{t("options.relayPort.label")}</label>
+                <Input
+                  id="relay-port"
+                  type="number"
+                  min={1024}
+                  max={65532}
+                  value={relayPort}
+                  onChange={(event) => setRelayPort(event.target.value)}
+                  placeholder="8799"
+                />
+                <p className="desc">{t("options.relayPort.hint")}</p>
+              </div>
             </section>
 
             <ChatToolsSection toolDisplay={toolDisplay} onToolDisplayChange={setToolDisplay} />

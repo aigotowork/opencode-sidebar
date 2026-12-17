@@ -300,6 +300,26 @@ describe("sidepanel/Chat", () => {
       />,
     )
     expect(screen.queryByText(/waiting for OpenCode/)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Copy reply/ })).not.toBeInTheDocument()
+  })
+
+  it("copies completed assistant reply text to clipboard", async () => {
+    const writeText = vi.fn(async () => undefined)
+    const user = userEvent.setup()
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+    render(
+      <Chat
+        messages={[makeMessage({ id: "a_copy", streaming: false, text: "Final markdown reply" })]}
+        busy={false}
+        onSuggestion={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole("button", { name: "Copy reply" }))
+    expect(writeText).toHaveBeenCalledWith("Final markdown reply")
+    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument()
   })
 
 

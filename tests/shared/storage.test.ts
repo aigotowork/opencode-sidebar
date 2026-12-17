@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  DraftInbox,
   getAllowList,
   getConfig,
   getDenyList,
@@ -57,5 +58,18 @@ describe("shared/storage", () => {
     await chrome.storage.local.set({ "permissions.allow": "não é lista", "permissions.deny": [1, "ok.com"] })
     await expect(getAllowList()).resolves.toEqual([])
     await expect(getDenyList()).resolves.toEqual(["ok.com"])
+  })
+
+  it("removes consumed DraftInbox keys instead of leaving tombstones", async () => {
+    await DraftInbox.add({ windowId: 7, sessionID: "ses_1", addition: { text: "hello" } }, "req-1")
+    const received: string[] = []
+    const stop = DraftInbox.subscribe(7, (delivery) => {
+      received.push(delivery.addition.text ?? "")
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    stop()
+    expect(received).toEqual(["hello"])
+    const all = await chrome.storage.local.get(null)
+    expect(Object.keys(all).filter((k) => k.startsWith("ui.draftInbox."))).toEqual([])
   })
 })

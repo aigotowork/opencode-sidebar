@@ -2909,7 +2909,7 @@ pre {
   padding: 5px 7px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #faf9f6;
+  background: var(--bg-soft);
   color: var(--text-soft);
   font-size: 12px;
 }
@@ -3431,4 +3431,53 @@ pre {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* M6: Assistant message copy action & permission countdown */
+.msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.msg-assistant:hover .msg-actions,
+.msg-assistant:focus-within .msg-actions,
+.msg-actions.copied {
+  opacity: 1;
+}
+
+.msg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.msg-copy-btn:hover {
+  background: var(--bg-soft);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.permission-host {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.permission-countdown {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--warn);
+  white-space: nowrap;
 }

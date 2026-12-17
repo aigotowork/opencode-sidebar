@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowDown } from "lucide-react"
+import { ArrowDown, Check, Copy } from "lucide-react"
 import type { ChatMessage, FormAnswer, FormInfo } from "../shared/types"
 import { Markdown } from "../components/Markdown"
 import { PendingFormCard, ToolCard, ToolRunSummary, questionToolID } from "./ToolCard"
@@ -30,6 +30,17 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
   const { t, locale } = useI18n()
   const [openToolRunID, setOpenToolRunID] = useState<string | null>(null)
   const [openReasoningRunID, setOpenReasoningRunID] = useState<string | null>(null)
+  const [copiedMessageID, setCopiedMessageID] = useState<string | null>(null)
+
+  async function copyMessage(id: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedMessageID(id)
+      setTimeout(() => setCopiedMessageID((current) => (current === id ? null : current)), 1600)
+    } catch {
+      // Ignore clipboard permission denial.
+    }
+  }
   const viewportRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const followingRef = useRef(true)
@@ -206,6 +217,19 @@ export function Chat({ messages, busy, forms, busyFormID, onFormSubmit, onFormCa
                 </details>
               ) : null}
               {message.text ? <Markdown text={message.text} streaming={message.streaming} /> : null}
+              {!message.streaming && message.text ? (
+                <div className={`msg-actions${copiedMessageID === message.id ? " copied" : ""}`}>
+                  <button
+                    type="button"
+                    className="msg-copy-btn"
+                    onClick={() => void copyMessage(message.id, message.text)}
+                    aria-label={copiedMessageID === message.id ? t("chat.copied") : t("chat.copyMessage")}
+                  >
+                    {copiedMessageID === message.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    <span>{copiedMessageID === message.id ? t("chat.copied") : t("chat.copyMessage")}</span>
+                  </button>
+                </div>
+              ) : null}
               {inlineTools.map((tool) => (
                 <ToolCard
                   key={tool.id}

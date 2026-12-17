@@ -369,6 +369,41 @@ describe("service-worker: pairing", () => {
     expect(response.snapshot.activeSessionID).toBe("ses_test");
   });
 
+  it("preserves existing preferences and unknown config fields when re-pairing", async () => {
+    await chrome.storage.local.set({
+      "opencode.config": {
+        baseUrl: "http://127.0.0.1:40000",
+        token: "old-token",
+        permissionMode: "deny",
+        findMode: "model",
+        toolDisplay: "rows",
+        soundEnabled: false,
+        notifyEnabled: false,
+        bringTabsToFront: true,
+        followTabGroups: false,
+        autoGroupNewSessions: true,
+        customUserFlag: "keep-me",
+      },
+    });
+    await loadWorker();
+    const response = await pairWorker();
+    expect(response.ok).toBe(true);
+    const stored = await chrome.storage.local.get("opencode.config");
+    expect(stored["opencode.config"]).toMatchObject({
+      baseUrl: "http://127.0.0.1:49374",
+      token: "token-teste",
+      permissionMode: "deny",
+      findMode: "model",
+      toolDisplay: "rows",
+      soundEnabled: false,
+      notifyEnabled: false,
+      bringTabsToFront: true,
+      followTabGroups: false,
+      autoGroupNewSessions: true,
+      customUserFlag: "keep-me",
+    });
+  });
+
   it("devolve error de pairing sem derrubar o worker", async () => {
     await loadWorker();
     const response = await callWorker({ type: "pair", link: "não é url" });

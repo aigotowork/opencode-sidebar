@@ -141,6 +141,7 @@ export class Permissions {
   /** Consentimento explícito independente das permissões das tools do agente. */
   async ask(input: AskInput, sessionID: string): Promise<PermissionDecision> {
     const host = this.hostOf(input.url) || (input.toDomain ?? "")
+    const timeout = this.timeoutMs()
     const request: PermissionRequest = {
       id: crypto.randomUUID(),
       kind: input.kind,
@@ -155,12 +156,13 @@ export class Permissions {
       plan: input.plan,
       fromDomain: input.fromDomain,
       toDomain: input.toDomain,
+      expiresAt: Date.now() + timeout,
     }
 
     return new Promise<PermissionDecision>((resolve) => {
       const timer = setTimeout(() => {
         this.finish(request.id, { allowed: false })
-      }, this.timeoutMs())
+      }, timeout)
       this.pending.set(request.id, { request, sessionID, resolve, timer })
       void chrome.storage.session.set({ [REQUEST_KEY + request.id]: request })
       this.sound()

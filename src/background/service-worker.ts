@@ -193,6 +193,7 @@ const relay = new RelayClient({
     relayState = state;
     broadcast({ type: "relay", relay: state });
   },
+  getBasePort: () => config?.relayPort,
 });
 
 function stateOf(sessionID: string): SessionState {
@@ -504,10 +505,10 @@ async function pair(link: string): Promise<void> {
   const previous = config;
   const { baseUrl, token } = await OpencodeClient.pair(link);
   config = {
+    ...previous,
     baseUrl,
     token,
     directory: previous?.directory ?? workspaceHint ?? undefined,
-    defaultModel: previous?.defaultModel,
     permissionMode: previous?.permissionMode ?? "allow",
   };
   await setConfig(config);
@@ -571,8 +572,12 @@ async function updateSettings(patch: Partial<OpencodeConfig>): Promise<void> {
     next.baseUrl !== config.baseUrl ||
     next.token !== config.token ||
     next.directory !== config.directory;
+  const relayPortChanged = next.relayPort !== config.relayPort;
   config = next;
   await setConfig(config);
+  if (relayPortChanged) {
+    connectRelay(true);
+  }
   if (connectionChanged) {
     client = new OpencodeClient(config.baseUrl, config.token, config.directory);
     setConnection({

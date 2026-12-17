@@ -68,22 +68,23 @@ export interface OpencodeConfig {
   defaultModel?: ModelRef;
   permissionMode: PermissionMode;
   permissionTimeoutMs?: number;
+  /** Optional base port for the local browser relay (default: 8799). */
+  relayPort?: number;
   findMode?: "heuristic" | "model";
   soundEnabled?: boolean;
   notifyEnabled?: boolean;
-  /** Como as tools aparecem no chat. Padrão: agrupadas em um modal. */
+  /** How tool calls appear in chat. Default: grouped in a modal. */
   toolDisplay?: "grouped" | "rows" | "full" | "hidden";
   /**
-   * Permite que as ações do agente ativem abas/janelas do Chrome. Padrão:
-   * `false` — a extensão trabalha em segundo plano para não tirar o foco da
-   * janela em que o usuário está.
+   * Allow agent actions to activate Chrome tabs/windows. Default: `false` so
+   * the extension works in the background without stealing focus.
    */
   bringTabsToFront?: boolean;
-  /** Mostra no painel a sessão do grupo de abas que está em foco. Padrão: true. */
+  /** Show the conversation for the focused tab group in the panel. Default: true. */
   followTabGroups?: boolean;
   /**
-   * Cria um grupo de abas (com uma aba em segundo plano) ao iniciar uma nova
-   * conversa. Padrão: `false` — o grupo nasce quando o agente usa o navegador.
+   * Create a tab group (with a background tab) when starting a new conversation.
+   * Default: `false` — the group is created when the agent uses the browser.
    */
   autoGroupNewSessions?: boolean;
 }
@@ -91,7 +92,7 @@ export interface OpencodeConfig {
 export interface PermissionRequest {
   id: string;
   kind: "action" | "plan" | "domain" | "submission";
-  /** Sessão que pediu a permissão (permite exibir a origem do pedido). */
+  /** Originating session ID for this permission request. */
   sessionID?: string;
   tool: string;
   title: string;
@@ -106,6 +107,8 @@ export interface PermissionRequest {
   };
   fromDomain?: string;
   toDomain?: string;
+  /** Epoch timestamp (ms) when this permission request times out. */
+  expiresAt?: number;
 }
 
 export type PermissionScope = "once" | "site" | "always";
@@ -115,7 +118,7 @@ export interface PermissionDecision {
   scope?: PermissionScope;
 }
 
-/** Motivo da última queda do relay, usado para escolher a instrução na UI. */
+/** Reason for the last relay disconnect, used to pick UI guidance. */
 export type RelayFailure =
   | "missing_plugin"
   | "rejected"
@@ -127,11 +130,11 @@ export interface RelayState {
   url: string;
   lastError?: string;
   reason?: RelayFailure;
-  /** Última mensagem recebida do plugin (prova de vida). */
+  /** Timestamp of the last message received from the plugin (liveness proof). */
   lastSeenAt?: number;
 }
 
-/** Estado do canal HTTP/SSE com o servidor do OpenCode. */
+/** State of the HTTP/SSE channel to the OpenCode server. */
 export type ConnectionPhase =
   | "unconfigured"
   | "connecting"
@@ -151,11 +154,11 @@ export interface ConnectionState {
   detail: string | null;
   attempts: number;
   lastOnlineAt: number | null;
-  /** Quando a fase virou `offline`; usado para encerrar execuções órfãs. */
+  /** When phase transitioned to `offline`; used to close orphaned runs. */
   offlineSince: number | null;
 }
 
-/** Situação resumida de cada conversa viva, para a barra de sessões. */
+/** Compact live state per conversation for the session drawer. */
 export interface SessionMeta {
   sessionID: string;
   busy: boolean;
@@ -169,12 +172,12 @@ export interface AppSnapshot {
   activeSessionID: string | null;
   messages: ChatMessage[];
   forms: FormInfo[];
-  /** Sessões com estado vivo (executando ou com resultado não lido). */
+  /** Sessions with live state (running or unread output). */
   sessionMeta?: SessionMeta[];
   relay: RelayState;
   busy: boolean;
   connection: ConnectionState;
-  /** Usage da última mensagem da sessão ativa (contexto da janela). */
+  /** Usage of the latest message in the active session (context window). */
   contextUsage?: TokenUsage;
   defaultModel: ModelRef | null;
   agents: AgentInfo[];

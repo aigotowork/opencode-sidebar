@@ -269,6 +269,26 @@ describe("background/relay — descoberta de porta", () => {
     ])
     expect(socketAt(0).url).toBe(RELAY_URL)
   })
+
+  it("probes custom base port range when getBasePort is configured", async () => {
+    healthFetch({ 9201: async () => healthOk({ connected: true, version: 2 }) })
+    const client = new RelayClient({
+      onTool: vi.fn(),
+      onCancel: vi.fn(),
+      onState: vi.fn(),
+      getBasePort: () => 9200,
+    })
+
+    await client.connect()
+
+    expect(healthUrls()).toEqual([
+      "http://127.0.0.1:9200/health",
+      "http://127.0.0.1:9201/health",
+      "http://127.0.0.1:9202/health",
+      "http://127.0.0.1:9203/health",
+    ])
+    expect(socketAt(0).url).toBe("ws://127.0.0.1:9201")
+  })
 })
 
 describe("background/relay — handshake e ping", () => {

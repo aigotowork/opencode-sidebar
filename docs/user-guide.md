@@ -12,7 +12,8 @@ client contract is `@opencode/client` 2.4.5. Configure providers in OpenCode.
    `opencode service restart`.
 4. Open the extension, run `opencode pair` and paste the link into the panel.
 5. Select or create a conversation, role and model. Settings → Interface language
-   switches from the English default to 简体中文.
+   switches from the English default to 简体中文, and Appearance switches between
+   Match system, Light and Dark themes (including Mermaid diagrams).
 
 Source builds use `npm ci`, `npm run build`, `npm run install:plugin` and load
 `dist/`. The automatic GitHub Source code archive is not a compiled extension.
@@ -43,7 +44,8 @@ code blocks with a language label and one-click copy, and render `mermaid`
 blocks as interactive SVG diagrams (debounced while streaming) with source
 toggle, copy, zoom/pan lightbox and SVG download. Referenced images in Markdown,
 user attachments and tool screenshots open in the zoomable lightbox viewer, with
-prev/next gallery navigation when multiple images appear together.
+prev/next gallery navigation when multiple images appear together. Completed
+assistant replies also offer a one-click Copy reply action.
 
 Page append preserves your draft; direct send submits only supplied content.
 Draft edits remain in panel memory and can be lost when the panel closes.
@@ -52,12 +54,13 @@ Draft edits remain in panel memory and can be lost when the panel closes.
 
 Use the context control to connect tabs. Each conversation owns an isolated tab
 group. Tabs stay in the background unless Bring tabs to front is enabled.
-Agent actions follow configured ask/allow/deny and site lists. Page SDK listing,
+Agent actions follow configured ask/allow/deny (default `allow`) and site lists,
+with a live timeout countdown shown on each permission card. Page SDK listing,
 append and send each require individual approval independent of automation
 permissions. Review the origin and destination in the permission card.
 Notifications can direct you to a closed panel; automatic opening depends on
 browser gesture restrictions.
 
 For connection failures check the local service, create a fresh pairing link,
-and inspect relay status in Settings. Chat needs the API; browser tools also
+and inspect relay status (or configure a custom plugin relay port) in Settings. Chat needs the API; browser tools also
 need the plugin. Site access must permit the page for the SDK bridge to work.

@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client"
 import App from "./App"
 import "../styles/app.css"
 import { currentLocale, loadLocale, watchLocalePreference } from "../shared/i18n/runtime"
+import { loadTheme, setThemeInMemory, watchThemePreference } from "../shared/theme"
 
 /**
  * O `lang` do documento vem do idioma em uso. O HTML sai do build com um
@@ -15,6 +16,9 @@ function applyDocumentLang(): void {
 applyDocumentLang()
 watchLocalePreference()
 void loadLocale().then(applyDocumentLang)
+setThemeInMemory("system")
+watchThemePreference()
+void loadTheme()
 
 const root = document.getElementById("root")
 if (!root) throw new Error("Root not found.")

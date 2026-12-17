@@ -155,7 +155,7 @@ describe("sidepanel/Onboarding", () => {
       fireEvent.click(buttons[1])
       await act(async () => {})
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        "cp plugin/browser-relay.ts ~/.config/opencode/plugins/",
+        "node scripts/install-plugin.mjs",
       )
     } finally {
       vi.useRealTimers()

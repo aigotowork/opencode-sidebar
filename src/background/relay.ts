@@ -2,8 +2,6 @@ import { RELAY_PORT, RELAY_PROTOCOL, RELAY_URL, type RelayInbound, type RelayOut
 import type { RelayState } from "../shared/types"
 import { t } from "../shared/i18n/runtime"
 
-const CANDIDATE_PORTS = [RELAY_PORT, RELAY_PORT + 1, RELAY_PORT + 2, RELAY_PORT + 3]
-/** Silêncio máximo do plugin antes de considerá-lo morto (só com plugins novos). */
 const LIVENESS_MS = 45_000
 const WATCHDOG_MS = 10_000
 
@@ -12,15 +10,21 @@ interface RelayEndpoint {
   workspace?: string
 }
 
+function candidatePorts(basePort?: number): number[] {
+  const valid = typeof basePort === "number" && Number.isInteger(basePort) && basePort >= 1024 && basePort <= 65532
+  const base = valid ? basePort : RELAY_PORT
+  return [base, base + 1, base + 2, base + 3]
+}
+
 /**
- * O plugin pode precisar de outra porta quando um servidor antigo ainda ocupa
- * 8799. Preferimos a versão mais alta (servidor mais novo) e, em empate, a
- * porta mais alta; assim um servidor órfão de código antigo não sequestra a
- * extensão.
+ * Probes candidate loopback ports and prefers the highest relay version
+ * (tie-breaking on highest port) so a stale orphan server cannot hijack the
+ * extension.
  */
-async function resolveRelayEndpoint(): Promise<RelayEndpoint> {
+async function resolveRelayEndpoint(basePort?: number): Promise<RelayEndpoint> {
+  const ports = candidatePorts(basePort)
   let best: { url: string; version: number; port: number; workspace?: string } | null = null
-  for (const port of CANDIDATE_PORTS) {
+  for (const port of ports) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, {
         signal: AbortSignal.timeout(700),
@@ -50,7 +54,7 @@ async function resolveRelayEndpoint(): Promise<RelayEndpoint> {
       // porta sem o relay novo; tenta a próxima
     }
   }
-  return best ? { url: best.url, workspace: best.workspace } : { url: RELAY_URL }
+  return best ? { url: best.url, workspace: best.workspace } : { url: `ws://127.0.0.1:${ports[0]}` }
 }
 
 interface RelayHandlers {
@@ -58,6 +62,7 @@ interface RelayHandlers {
   onCancel: (id: string) => void
   onState: (state: RelayState) => void
   onReady?: (info: { home?: string; workspace?: string }) => void
+  getBasePort?: () => number | undefined
 }
 
 export class RelayClient {
@@ -86,7 +91,7 @@ export class RelayClient {
   async connect(force = false): Promise<void> {
     if (!force && this.socket && this.socket.readyState <= WebSocket.OPEN) return
     if (force) this.close()
-    const endpoint = await resolveRelayEndpoint()
+    const endpoint = await resolveRelayEndpoint(this.handlers.getBasePort?.())
     const url = endpoint.url
     if (this.socket) return
     this.setState({ ...this.state, connected: false, url, lastError: undefined })
@@ -214,7 +219,7 @@ export class RelayClient {
       if (!this.send({ type: "ensure_agent", id })) {
         clearTimeout(timer)
         this.agentPending.delete(id)
-        reject(new Error("Falha ao enviar o pedido ao plugin."))
+        reject(new Error(t("relayError.sendFailed")))
       }
     })
   }
@@ -238,7 +243,7 @@ export class RelayClient {
         lastError: t("relayError.noResponse"),
       })
       try {
-        socket.close(4000, "sem pong")
+        socket.close(4000, "no pong")
       } catch {
         // ignore
       }

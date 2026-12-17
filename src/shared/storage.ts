@@ -35,7 +35,7 @@ export class DraftInbox {
       if (stopped || !key.startsWith(prefix) || !value || !("addition" in Object(value)) || received.has(key)) return
       received.add(key)
       append(value as DraftDelivery)
-      void chrome.storage.local.set({ [key]: { consumed: true } }).catch(console.error)
+      void chrome.storage.local.remove(key).catch(console.error)
     }
 
     const listener: Parameters<typeof chrome.storage.onChanged.addListener>[0] = (changes, area) => {
@@ -55,8 +55,8 @@ export class DraftInbox {
   }
 }
 /**
- * Idioma da interface. Fica fora de `opencode.config` porque o onboarding (e a
- * página de configurações antes do pareamento) precisa ler e trocar o idioma.
+ * Interface language. Stored outside `opencode.config` so onboarding and
+ * settings can read and change language before pairing.
  */
 const LOCALE_KEY = "ui.locale"
 
@@ -94,7 +94,7 @@ export async function setDenyList(hosts: string[]): Promise<void> {
   await chrome.storage.local.set({ [DENY_KEY]: [...new Set(hosts)] })
 }
 
-/** Persiste as duas listas em uma única operação do storage do Chrome. */
+/** Persist both allow and deny host lists in a single storage write. */
 export async function setPermissionLists(allow: string[], deny: string[]): Promise<void> {
   await chrome.storage.local.set({
     [ALLOW_KEY]: [...new Set(allow)],
